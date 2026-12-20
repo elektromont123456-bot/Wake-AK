@@ -22,6 +22,7 @@ class CommandRouter(private val context: Context) {
     fun execute(rawCommand: String): String {
         val cmd = normalizeSpeechCommand(rawCommand)
 
+        runLearnedAppCommand(cmd)?.let { return it }
         runLearnedCommand(cmd)?.let { return it }
 
         return when {
@@ -53,6 +54,26 @@ class CommandRouter(private val context: Context) {
             .replace("ютюб", "ютуб")
             .replace(Regex("\\s+"), " ")
         return value
+    }
+
+
+    private fun runLearnedAppCommand(cmd: String): String? {
+        val actions = try {
+            org.json.JSONArray(prefs.getString("learned_app_commands", "[]"))
+        } catch (_: Exception) {
+            return null
+        }
+        for (i in 0 until actions.length()) {
+            val action = actions.optJSONObject(i) ?: continue
+            val phrase = normalizeSpeechCommand(action.optString("phrase"))
+            if (phrase.isNotBlank() && phrase == cmd) {
+                val packageName = action.optString("packageName")
+                val label = action.optString("label", packageName)
+                if (packageName.isBlank()) continue
+                return launchPackage(packageName, label)
+            }
+        }
+        return null
     }
 
     private fun runLearnedCommand(cmd: String): String? {
