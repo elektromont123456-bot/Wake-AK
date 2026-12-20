@@ -37,16 +37,20 @@ class CommandRouter(private val context: Context) {
     }
 
     private fun isCallCommand(cmd: String): Boolean =
-        Regex("^(позвони|позвонить|набери|вызови)\\\\s+.+").containsMatchIn(cmd) ||
-            Regex("^.+\\\\s+(позвони|позвонить|набери|вызови)$").containsMatchIn(cmd)
+        Regex("^(позвони|позвонить|набери|вызови)\\s+.+").containsMatchIn(cmd) ||
+            Regex("^.+\\s+(позвони|позвонить|набери|вызови)$").containsMatchIn(cmd)
 
     private fun handleCall(cmd: String): String {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             return "Нет разрешений на контакты и телефон. Включи звонки в настройках Wake-AK."
         }
-        val name = cmd.replaceFirst(Regex("^(позвони|набери|вызови)\\s+"), "").trim()
-        if (name.isBlank()) return "Скажи: позвони и имя контакта."
+        val prefix = Regex("^(позвони|позвонить|набери|вызови)\\s+(.+)$").find(cmd)
+        val suffix = Regex("^(.+?)\\s+(позвони|позвонить|набери|вызови)$").find(cmd)
+        val name = (prefix?.groupValues?.get(2) ?: suffix?.groupValues?.get(1))
+            ?.replace(Regex("\\s+(пожалуйста|сейчас)$"), "")
+            ?.trim().orEmpty()
+        if (name.isBlank()) return "Скажи имя контакта и слово «позвони»."
         val matches = findContactNumbers(name)
         if (matches.isEmpty()) return "Контакт «$name» не найден в телефонной книге."
         if (matches.size > 1) return "Найдено несколько контактов «$name». Уточни имя или фамилию."
@@ -60,7 +64,7 @@ class CommandRouter(private val context: Context) {
         } catch (e: SecurityException) {
             "Android не разрешил звонок. Проверь разрешение Телефон."
         } catch (e: Exception) {
-            "Не удалось начать звонок: ${e.localizedMessage ?: "ошибка"}"
+            "Не удалось начать звонок: \${e.localizedMessage ?: "ошибка"}"
         }
     }
 
