@@ -8,6 +8,8 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
 import android.text.InputType
@@ -136,7 +138,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, 24, 0, 8)
         })
         parent.addView(TextView(this).apply {
-            text = "1. Нажми «Начать обучение». 2. Перейди в нужное приложение и нажми нужную кнопку один раз. 3. Вернись сюда, введи голосовую команду и сохрани действие."
+            text = "1. Выбери приложение. 2. Нажми «Начать обучение». 3. Перейди в выбранное приложение и нажми нужную кнопку один раз. 4. Вернись сюда, введи голосовую команду и сохрани действие."
             textSize = 14f
             setPadding(0, 0, 0, 10)
         })
@@ -150,6 +152,25 @@ class SettingsActivity : AppCompatActivity() {
         }
         learningStatusView = status
         parent.addView(status)
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val learningApps = packageManager.queryIntentActivities(launcherIntent, 0).map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }.filter { it.packageName != packageName }
+            .sortedBy { packageManager.getApplicationLabel(it).toString().lowercase() }
+        val learningPackages = learningApps.map { it.packageName }
+        val learningLabels = learningApps.map { packageManager.getApplicationLabel(it).toString() }
+        val targetSpinner = Spinner(this)
+        targetSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, learningLabels)
+        val savedTarget = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("learning_target_package", "com.google.android.youtube")
+        val selectedIndex = learningPackages.indexOf(savedTarget).let { if (it >= 0) it else 0 }
+        if (learningLabels.isNotEmpty()) targetSpinner.setSelection(selectedIndex)
+        targetSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parentView: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                if (position in learningPackages.indices) getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putString("learning_target_package", learningPackages[position]).apply()
+            }
+            override fun onNothingSelected(parentView: android.widget.AdapterView<*>?) {}
+        }
+        parent.addView(TextView(this).apply { text = "Для какого приложения записываем кнопку?"; textSize = 15f })
+        parent.addView(targetSpinner)
         val phrase = android.widget.EditText(this).apply {
             hint = "Голосовая команда, например: Следующее видео"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -158,9 +179,11 @@ class SettingsActivity : AppCompatActivity() {
         parent.addView(Button(this).apply {
             text = "Начать обучение — затем нажми кнопку в приложении"
             setOnClickListener {
+                if (learningPackages.isEmpty()) { Toast.makeText(this@SettingsActivity, "Не найдено приложений для обучения.", Toast.LENGTH_LONG).show(); return@setOnClickListener }
+                val selectedPackage = learningPackages.getOrNull(targetSpinner.selectedItemPosition) ?: return@setOnClickListener
                 getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
-                    .putBoolean("learning_active", true).remove("pending_learning").apply()
-                status.text = "Обучение включено. Переключись в нужное приложение и нажми нужную кнопку один раз."
+                    .putString("learning_target_package", selectedPackage).putBoolean("learning_active", true).remove("pending_learning").apply()
+                status.text = "Обучение включено только для выбранного приложения. Перейди туда и нажми нужную кнопку."
                 Toast.makeText(this@SettingsActivity, "Перейди в приложение и нажми нужную кнопку.", Toast.LENGTH_LONG).show()
             }
         })
