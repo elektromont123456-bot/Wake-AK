@@ -99,11 +99,13 @@ class MainActivity : AppCompatActivity() {
             }
             val serviceIntent = Intent(this, VoiceControlService::class.java)
             ContextCompat.startForegroundService(this, serviceIntent)
+            getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putBoolean("voice_service_running", true).apply()
             statusView.text = "Запускаю микрофон. Голосовой пароль не требуется — произносите команду."
         }
 
         stopBtn.setOnClickListener {
             stopService(Intent(this, VoiceControlService::class.java))
+            getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putBoolean("voice_service_running", false).apply()
             statusView.text = "Управление остановлено."
         }
 
