@@ -2,6 +2,8 @@ package com.ruslan.voicecontrol
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -15,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.Button
+import android.widget.Toast
 import org.json.JSONObject
 
 class AppLearningAccessibilityService : AccessibilityService() {
@@ -74,10 +77,33 @@ class AppLearningAccessibilityService : AccessibilityService() {
             node.getBoundsInScreen(rect)
             if (rect.isEmpty) return
 
+            // A clicked widget may be only an icon/text child. Walk upward to
+            // capture the nearest clickable parent as well as the original node.
+            var clickableNode: AccessibilityNodeInfo? = null
+            var ancestor: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
+            var depth = 0
+            while (ancestor != null && depth < 6) {
+                if (ancestor.isClickable || ancestor.isLongClickable) {
+                    clickableNode = AccessibilityNodeInfo.obtain(ancestor)
+                    break
+                }
+                val parent = ancestor.parent
+                ancestor.recycle()
+                ancestor = parent
+                depth++
+            }
+            ancestor?.recycle()
+
+            val actionRect = Rect()
+            (clickableNode ?: node).getBoundsInScreen(actionRect)
+            val actionNode = clickableNode ?: node
             val label = listOf(
                 node.text?.toString(),
                 node.contentDescription?.toString(),
-                node.viewIdResourceName?.substringAfterLast('/')
+                actionNode.text?.toString(),
+                actionNode.contentDescription?.toString(),
+                node.viewIdResourceName?.substringAfterLast('/'),
+                actionNode.viewIdResourceName?.substringAfterLast('/')
             ).firstOrNull { !it.isNullOrBlank() } ?: "Кнопка"
 
             val data = JSONObject().apply {
@@ -85,14 +111,35 @@ class AppLearningAccessibilityService : AccessibilityService() {
                 put("viewId", node.viewIdResourceName ?: "")
                 put("text", node.text?.toString() ?: "")
                 put("description", node.contentDescription?.toString() ?: "")
+                put("className", node.className?.toString() ?: "")
+                put("clickableViewId", actionNode.viewIdResourceName ?: "")
+                put("clickableText", actionNode.text?.toString() ?: "")
+                put("clickableDescription", actionNode.contentDescription?.toString() ?: "")
+                put("clickableClass", actionNode.className?.toString() ?: "")
                 put("label", label)
-                put("centerX", rect.centerX())
-                put("centerY", rect.centerY())
+                put("centerX", actionRect.centerX())
+                put("centerY", actionRect.centerY())
+                put("bounds", JSONObject().apply {
+                    put("left", actionRect.left); put("top", actionRect.top)
+                    put("right", actionRect.right); put("bottom", actionRect.bottom)
+                })
             }
+            clickableNode?.recycle()
+
+            val json = data.toString(2)
             prefs.edit()
                 .putString("pending_learning", data.toString())
                 .putBoolean("learning_active", false)
                 .apply()
+
+            // Copy the captured button description so the user can paste/share it.
+            try {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Wake-AK: код кнопки", json))
+                Toast.makeText(this, "Данные кнопки скопированы. Открой Wake-AK и вставь команду.", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Кнопка записана в Wake-AK.", Toast.LENGTH_LONG).show()
+            }
             removeLearningBadge()
         } finally {
             node.recycle()
