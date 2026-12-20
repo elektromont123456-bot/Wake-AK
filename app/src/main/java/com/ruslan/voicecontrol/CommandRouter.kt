@@ -37,7 +37,8 @@ class CommandRouter(private val context: Context) {
     }
 
     private fun isCallCommand(cmd: String): Boolean =
-        cmd.startsWith("позвони ") || cmd.startsWith("набери ") || cmd.startsWith("вызови ")
+        Regex("^(позвони|позвонить|набери|вызови)\\\\s+.+").containsMatchIn(cmd) ||
+            Regex("^.+\\\\s+(позвони|позвонить|набери|вызови)$").containsMatchIn(cmd)
 
     private fun handleCall(cmd: String): String {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED ||
@@ -51,7 +52,7 @@ class CommandRouter(private val context: Context) {
         if (matches.size > 1) return "Найдено несколько контактов «$name». Уточни имя или фамилию."
         val (displayName, number) = matches.first()
         return try {
-            val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number))).apply {
+            val intent = Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
