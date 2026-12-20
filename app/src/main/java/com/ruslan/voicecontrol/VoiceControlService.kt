@@ -104,10 +104,17 @@ class VoiceControlService : Service() {
 
     private fun handleRecognizedText(text: String) {
         if (!awaitingCommand && text.contains(WAKE_WORD)) {
-            val (isOwner, score) = verifier.verifyCurrentSpeaker()
-            if (!isOwner) {
-                publishStatus("Отклонено: голос не совпадает (%.2f)".format(score))
-                return
+            awaitingCommand = true
+            val afterWake = text.substringAfter(WAKE_WORD).trim()
+            publishStatus("Активировано «Руслан». Скажите команду...")
+            if (afterWake.length >= 2) {
+                runCommand(afterWake)
+            }
+            return
+        }
+
+        if (awaitingCommand) {
+            runCommand(text)
             }
             awaitingCommand = true
             val afterWake = text.substringAfter(WAKE_WORD).trim()
