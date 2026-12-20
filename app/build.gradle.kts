@@ -10,7 +10,7 @@ android {
     defaultConfig {
         applicationId = "com.ruslan.voicecontrol"
         minSdk = 26
-        targetSdk = 31 // Целевой профиль Android 12
+        targetSdk = 33 // Целевой профиль Android 13
         versionCode = 1
         versionName = "1.0"
     }
