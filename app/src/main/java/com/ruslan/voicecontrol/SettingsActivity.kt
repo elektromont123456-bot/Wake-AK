@@ -86,6 +86,11 @@ class SettingsActivity : AppCompatActivity() {
         addFeature(content, "Следующий трек", "feature_media_next", true)
         addFeature(content, "Предыдущий трек", "feature_media_previous", true)
 
+        content.addView(Button(this).apply {
+            text = "Редактировать, удалять, импортировать и экспортировать команды"
+            setOnClickListener { startActivity(Intent(this@SettingsActivity, CommandManagerActivity::class.java)) }
+        })
+
         addLearningControls(content)
 
         content.addView(TextView(this).apply {
