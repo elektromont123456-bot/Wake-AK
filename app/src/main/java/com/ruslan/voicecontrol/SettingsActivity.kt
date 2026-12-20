@@ -183,8 +183,20 @@ class SettingsActivity : AppCompatActivity() {
                 val selectedPackage = learningPackages.getOrNull(targetSpinner.selectedItemPosition) ?: return@setOnClickListener
                 getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
                     .putString("learning_target_package", selectedPackage).putBoolean("learning_active", true).remove("pending_learning").apply()
-                status.text = "Обучение включено только для выбранного приложения. Перейди туда и нажми нужную кнопку."
-                Toast.makeText(this@SettingsActivity, "Перейди в приложение и нажми нужную кнопку.", Toast.LENGTH_LONG).show()
+                status.text = "Открываю выбранное приложение. Нажми нужную кнопку — Wake-AK запишет её автоматически."
+                val launchIntent = packageManager.getLaunchIntentForPackage(selectedPackage)
+                if (launchIntent == null) {
+                    getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putBoolean("learning_active", false).apply()
+                    Toast.makeText(this@SettingsActivity, "Не удалось открыть выбранное приложение.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                try {
+                    startActivity(launchIntent)
+                    Toast.makeText(this@SettingsActivity, "Нажми нужную кнопку в приложении. Плавающая метка Wake-AK появится сверху.", Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {
+                    getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putBoolean("learning_active", false).apply()
+                    Toast.makeText(this@SettingsActivity, "Android не разрешил открыть выбранное приложение.", Toast.LENGTH_LONG).show()
+                }
             }
         })
         parent.addView(Button(this).apply {
