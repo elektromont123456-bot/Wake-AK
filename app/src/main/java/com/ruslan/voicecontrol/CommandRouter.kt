@@ -20,7 +20,7 @@ class CommandRouter(private val context: Context) {
     private val prefs = context.getSharedPreferences("voice_settings", Context.MODE_PRIVATE)
 
     fun execute(rawCommand: String): String {
-        val cmd = rawCommand.lowercase(Locale("ru", "RU")).trim()
+        val cmd = normalizeSpeechCommand(rawCommand)
 
         runLearnedCommand(cmd)?.let { return it }
 
@@ -35,12 +35,25 @@ class CommandRouter(private val context: Context) {
             cmd.contains("тише") || cmd.contains("убавь громкость") -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_LOWER, "Громкость уменьшена") else "Управление громкостью выключено."
             cmd.contains("без звука") -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_MUTE, "Звук выключен") else "Управление громкостью выключено."
             cmd.contains("фотоаппарат") || cmd.contains("камер") -> if (enabled("feature_camera", true)) openCamera("Открываю камеру") else "Камера выключена в настройках."
+            cmd == "телефон" || cmd == "открой телефон" || cmd == "запусти телефон" -> openDialer()
             enabled("feature_apps", true) -> launchSelectedApp(cmd) ?: "Команда не распознана: $rawCommand"
             else -> "Запуск приложений выключен в настройках."
         }
     }
 
 
+
+    /**
+     * Corrects common Russian Vosk spelling variants before command routing.
+     * Vosk may transcribe the spoken brand "YouTube" as "ютюб".
+     */
+    private fun normalizeSpeechCommand(raw: String): String {
+        var value = raw.lowercase(Locale("ru", "RU")).trim()
+        value = value.replace("ютьюб", "ютуб")
+            .replace("ютюб", "ютуб")
+            .replace(Regex("\\s+"), " ")
+        return value
+    }
 
     private fun runLearnedCommand(cmd: String): String? {
         val actions = try { org.json.JSONArray(prefs.getString("learned_actions", "[]")) } catch (_: Exception) { return null }
@@ -259,6 +272,13 @@ class CommandRouter(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return startSafely(intent, "Ищу в Google: $query")
+    }
+
+    private fun openDialer(): String {
+        val intent = Intent(Intent.ACTION_DIAL).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startSafely(intent, "Открываю телефон")
     }
 
     private fun launchPackage(packageName: String, title: String): String {
