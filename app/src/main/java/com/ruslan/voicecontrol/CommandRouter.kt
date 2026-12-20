@@ -25,7 +25,7 @@ class CommandRouter(private val context: Context) {
         return when {
             isCallCommand(cmd) -> if (enabled("feature_call")) handleCall(cmd) else "Функция звонков выключена в настройках."
             cmd.contains("будильник") -> if (enabled("feature_alarm", true)) handleAlarm(cmd) else "Будильник выключен в настройках."
-            cmd.contains("youtube") || cmd.contains("ютуб") -> if (enabled("feature_apps", true)) handleYouTube(cmd) else "Запуск приложений выключен в настройках."
+            cmd.contains("youtube") || cmd.contains("ютуб") -> if (enabled("feature_apps", true) && isPackageEnabled("com.google.android.youtube")) handleYouTube(cmd) else "YouTube выключен в настройках приложений."
             cmd.contains("гугл") || cmd.contains("найди") || cmd.contains("поиск") -> if (enabled("feature_search", true)) handleGoogleSearch(cmd) else "Поиск выключен в настройках."
             cmd.contains("громче") || cmd.contains("прибавь громкость") -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_RAISE, "Громкость увеличена") else "Управление громкостью выключено."
             cmd.contains("тише") || cmd.contains("убавь громкость") -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_LOWER, "Громкость уменьшена") else "Управление громкостью выключено."
@@ -122,6 +122,9 @@ class CommandRouter(private val context: Context) {
     }
 
     private fun enabled(key: String, default: Boolean = false) = prefs.getBoolean(key, default)
+
+    private fun isPackageEnabled(packageName: String): Boolean =
+        prefs.getStringSet("enabled_apps", null)?.contains(packageName) ?: true
 
     private fun handleAlarm(cmd: String): String {
         val matcher = Pattern.compile("(\\d{1,2})(?::(\\d{2}))?").matcher(cmd)
