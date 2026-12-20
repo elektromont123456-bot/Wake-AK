@@ -54,6 +54,10 @@ class MainActivity : AppCompatActivity() {
         val stopBtn = Button(this).apply {
             text = "Остановить управление"
         }
+        val settingsBtn = Button(this).apply {
+            text = "Настроить приложения и функции"
+            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
+        }
         statusView = TextView(this).apply {
             text = "Управление остановлено."
             textSize = 16f
@@ -67,6 +71,7 @@ class MainActivity : AppCompatActivity() {
             addView(helpView)
             addView(startBtn)
             addView(stopBtn)
+            addView(settingsBtn)
             addView(statusView)
         }
         setContentView(root)
