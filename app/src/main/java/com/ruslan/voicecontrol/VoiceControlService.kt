@@ -36,7 +36,7 @@ class VoiceControlService : Service() {
         verifier = VoiceprintVerifier(this)
         router = CommandRouter(this)
         createNotificationChannel()
-        startForeground(101, buildNotification("Ожидание пароля «Руслан»..."))
+        startForeground(101, buildNotification("Слушаю команды..."))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -104,23 +104,6 @@ class VoiceControlService : Service() {
 
     private fun handleRecognizedText(text: String) {
         if (text.isNotBlank()) {
-            runCommand(text)
-        }
-    }
-
-        if (awaitingCommand) {
-            runCommand(text)
-            }
-            awaitingCommand = true
-            val afterWake = text.substringAfter(WAKE_WORD).trim()
-            publishStatus("Активировано «Руслан» (%.2f). Скажите команду...".format(score))
-            if (afterWake.length >= 2) {
-                runCommand(afterWake)
-            }
-            return
-        }
-
-        if (awaitingCommand) {
             runCommand(text)
         }
     }
