@@ -59,9 +59,9 @@ class CommandRouter(private val context: Context) {
                 if (enabled("feature_youtube_play", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY, "Продолжаю воспроизведение") else "Управление воспроизведением выключено в настройках."
             cmd.contains("закрой ютуб") || cmd.contains("сверни ютуб") || cmd.contains("закрыть youtube") ->
                 if (enabled("feature_youtube_close", true)) goHome("Сворачиваю YouTube") else "Сворачивание YouTube выключено в настройках."
-            cmd.contains("найди на ютубе") || cmd.contains("поиск на ютубе") || cmd.contains("поиск видео") -> {
+            cmd.contains("найди на ютубе") || cmd.contains("найди видео на ютубе") || cmd.contains("поиск на ютубе") || cmd.contains("поиск видео") -> {
                 if (!enabled("feature_youtube_search", true)) return "Поиск видео на YouTube выключен в настройках."
-                val query = cmd.replace("найди на ютубе", "").replace("поиск на ютубе", "")
+                val query = cmd.replace("найди на ютубе", "").replace("найди видео на ютубе", "").replace("поиск на ютубе", "")
                     .replace("поиск видео", "").replace("найди", "").trim()
                 if (query.isBlank()) return "Скажи, какое видео найти на YouTube."
                 searchYouTube(query)
@@ -115,7 +115,7 @@ class CommandRouter(private val context: Context) {
         audio.dispatchMediaKeyEvent(up)
         message
     } catch (e: Exception) {
-        "Не удалось управлять медиаплеером: \${e.localizedMessage ?: "ошибка"}"
+        "Не удалось управлять медиаплеером: ${e.localizedMessage ?: "ошибка"}"
     }
 
     private fun goHome(message: String): String {
