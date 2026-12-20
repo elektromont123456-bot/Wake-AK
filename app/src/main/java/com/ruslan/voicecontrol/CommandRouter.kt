@@ -22,6 +22,8 @@ class CommandRouter(private val context: Context) {
     fun execute(rawCommand: String): String {
         val cmd = rawCommand.lowercase(Locale("ru", "RU")).trim()
 
+        runLearnedCommand(cmd)?.let { return it }
+
         return when {
             isCallCommand(cmd) -> if (enabled("feature_call")) handleCall(cmd) else "Функция звонков выключена в настройках."
             isYouTubeControlCommand(cmd) -> handleYouTubeControl(cmd)
@@ -38,6 +40,19 @@ class CommandRouter(private val context: Context) {
         }
     }
 
+
+
+    private fun runLearnedCommand(cmd: String): String? {
+        val actions = try { org.json.JSONArray(prefs.getString("learned_actions", "[]")) } catch (_: Exception) { return null }
+        for (i in 0 until actions.length()) {
+            val action = actions.optJSONObject(i) ?: continue
+            val phrase = action.optString("phrase").lowercase(Locale("ru", "RU")).trim()
+            if (phrase.isNotBlank() && phrase == cmd) {
+                return AppLearningAccessibilityService.performSavedAction(action.toString())
+            }
+        }
+        return null
+    }
 
     private fun isYouTubeControlCommand(cmd: String): Boolean =
         cmd.contains("ютуб") || cmd.contains("youtube") ||
