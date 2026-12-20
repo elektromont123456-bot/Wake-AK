@@ -61,7 +61,7 @@ class AppVoiceLearningActivity : AppCompatActivity() {
         phraseInput = EditText(this).apply {
             hint = "Например: включи музыку"
             textSize = 18f
-            singleLine = true
+            isSingleLine = true
         }
         val recordButton = Button(this).apply {
             text = "Записать голосовую команду"
