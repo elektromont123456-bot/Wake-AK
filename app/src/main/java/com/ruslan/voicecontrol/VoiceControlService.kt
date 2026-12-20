@@ -21,19 +21,17 @@ class VoiceControlService : Service() {
         const val CHANNEL_ID = "ruslan_voice_channel"
         const val ACTION_STATUS = "com.ruslan.voicecontrol.STATUS"
         const val EXTRA_STATUS = "status"
-        private const val WAKE_WORD = "руслан"
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
-    private lateinit var verifier: VoiceprintVerifier
     private lateinit var router: CommandRouter
-    private var awaitingCommand = false
     private var isRunning = false
+    private var lastCommand = ""
+    private var lastCommandTime = 0L
 
     override fun onCreate() {
         super.onCreate()
-        verifier = VoiceprintVerifier(this)
         router = CommandRouter(this)
         createNotificationChannel()
         startForeground(101, buildNotification("Слушаю команды..."))
@@ -57,7 +55,7 @@ class VoiceControlService : Service() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
         try {
@@ -74,24 +72,26 @@ class VoiceControlService : Service() {
 
     private val listener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
-            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-            val text = matches.firstOrNull()?.lowercase(Locale("ru", "RU")).orEmpty()
-            if (text.isNotBlank()) {
-                handleRecognizedText(text)
-            }
-            scheduleRestart(400L)
-        }
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                ?.lowercase(Locale("ru", "RU"))
+                ?.trim()
+                .orEmpty()
 
-        override fun onPartialResults(partialResults: Bundle?) {
-            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()?.lowercase(Locale("ru", "RU")).orEmpty()
-            if (!awaitingCommand && text.contains(WAKE_WORD)) {
-                handleRecognizedText(text)
+            if (text.isNotBlank()) {
+                val now = System.currentTimeMillis()
+                if (text != lastCommand || now - lastCommandTime > 1500L) {
+                    lastCommand = text
+                    lastCommandTime = now
+                    val result = router.execute(text)
+                    publishStatus(result)
+                }
             }
+            scheduleRestart(500L)
         }
 
         override fun onError(error: Int) {
-            scheduleRestart(1000L)
+            scheduleRestart(1200L)
         }
 
         override fun onReadyForSpeech(params: Bundle?) {}
@@ -99,19 +99,8 @@ class VoiceControlService : Service() {
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
+        override fun onPartialResults(partialResults: Bundle?) {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
-    }
-
-    private fun handleRecognizedText(text: String) {
-        if (text.isNotBlank()) {
-            runCommand(text)
-        }
-    }
-
-    private fun runCommand(command: String) {
-        awaitingCommand = false
-        val result = router.execute(command)
-        publishStatus(result)
     }
 
     private fun publishStatus(message: String) {
