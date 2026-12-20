@@ -10,6 +10,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.text.InputType
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -18,6 +21,8 @@ class SettingsActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences("voice_settings", MODE_PRIVATE) }
     private val pendingCallEnable = mutableListOf<CheckBox>()
+    private var learningStatusView: TextView? = null
+    private var learnedListView: TextView? = null
 
     private val callPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -79,6 +84,8 @@ class SettingsActivity : AppCompatActivity() {
         addFeature(content, "Следующий трек", "feature_media_next", true)
         addFeature(content, "Предыдущий трек", "feature_media_previous", true)
 
+        addLearningControls(content)
+
         content.addView(TextView(this).apply {
             text = "Приложения"
             textSize = 20f
@@ -119,6 +126,120 @@ class SettingsActivity : AppCompatActivity() {
             setOnClickListener { finish() }
         })
         setContentView(scroll)
+    }
+
+
+    private fun addLearningControls(parent: LinearLayout) {
+        parent.addView(TextView(this).apply {
+            text = "Обучение кнопок в приложениях"
+            textSize = 20f
+            setPadding(0, 24, 0, 8)
+        })
+        parent.addView(TextView(this).apply {
+            text = "1. Нажми «Начать обучение». 2. Перейди в нужное приложение и нажми нужную кнопку один раз. 3. Вернись сюда, введи голосовую команду и сохрани действие."
+            textSize = 14f
+            setPadding(0, 0, 0, 10)
+        })
+        parent.addView(Button(this).apply {
+            text = "Включить управление экраном (спец. возможности)"
+            setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        val status = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, 10, 0, 8)
+        }
+        learningStatusView = status
+        parent.addView(status)
+        val phrase = android.widget.EditText(this).apply {
+            hint = "Голосовая команда, например: Следующее видео"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        parent.addView(phrase)
+        parent.addView(Button(this).apply {
+            text = "Начать обучение — затем нажми кнопку в приложении"
+            setOnClickListener {
+                getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
+                    .putBoolean("learning_active", true).remove("pending_learning").apply()
+                status.text = "Обучение включено. Переключись в нужное приложение и нажми нужную кнопку один раз."
+                Toast.makeText(this@SettingsActivity, "Перейди в приложение и нажми нужную кнопку.", Toast.LENGTH_LONG).show()
+            }
+        })
+        parent.addView(Button(this).apply {
+            text = "Сохранить голосовую команду"
+            setOnClickListener {
+                val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+                val pending = prefs.getString("pending_learning", null)
+                val command = phrase.text.toString().trim()
+                if (pending.isNullOrBlank()) {
+                    Toast.makeText(this@SettingsActivity, "Сначала запиши нажатие кнопки.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (command.isBlank()) {
+                    phrase.error = "Введи голосовую команду"
+                    return@setOnClickListener
+                }
+                try {
+                    val item = JSONObject(pending)
+                    item.put("phrase", command)
+                    val actions = JSONArray(prefs.getString("learned_actions", "[]"))
+                    var replaced = false
+                    for (i in 0 until actions.length()) {
+                        if (actions.getJSONObject(i).optString("phrase").equals(command, true)) {
+                            actions.put(i, item)
+                            replaced = true
+                            break
+                        }
+                    }
+                    if (!replaced) actions.put(item)
+                    prefs.edit().putString("learned_actions", actions.toString()).remove("pending_learning").apply()
+                    phrase.text.clear()
+                    status.text = "Сохранено: «$command». Теперь произнеси эту команду."
+                    refreshLearnedList()
+                    Toast.makeText(this@SettingsActivity, "Обученное действие сохранено.", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this@SettingsActivity, "Не удалось сохранить действие.", Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+        parent.addView(TextView(this).apply {
+            text = "Сохранённые команды"
+            textSize = 17f
+            setPadding(0, 12, 0, 4)
+        })
+        val list = TextView(this).apply { textSize = 14f }
+        learnedListView = list
+        parent.addView(list)
+        refreshLearningStatus()
+        refreshLearnedList()
+    }
+
+    private fun refreshLearningStatus() {
+        val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+        val pending = prefs.getString("pending_learning", null)
+        learningStatusView?.text = if (!pending.isNullOrBlank()) {
+            try {
+                val item = JSONObject(pending)
+                "Кнопка записана: ${item.optString("label", "элемент интерфейса")}\nПриложение: ${item.optString("package")}. Введи команду и нажми «Сохранить»."
+            } catch (_: Exception) { "Нажатие записано. Введи голосовую команду." }
+        } else if (prefs.getBoolean("learning_active", false)) {
+            "Ожидаю нажатие кнопки в другом приложении…"
+        } else "Нажатие пока не записано."
+    }
+
+    private fun refreshLearnedList() {
+        val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+        val actions = try { JSONArray(prefs.getString("learned_actions", "[]")) } catch (_: Exception) { JSONArray() }
+        learnedListView?.text = if (actions.length() == 0) "Пока нет обученных команд." else
+            (0 until actions.length()).joinToString("\n") { i ->
+                val item = actions.getJSONObject(i)
+                "• ${item.optString("phrase")} — ${item.optString("label")} (${item.optString("package")})"
+            }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshLearningStatus()
+        refreshLearnedList()
     }
 
     private fun addFeature(parent: LinearLayout, title: String, key: String, defaultValue: Boolean) {
