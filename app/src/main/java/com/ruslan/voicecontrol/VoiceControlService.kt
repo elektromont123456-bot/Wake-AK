@@ -70,7 +70,7 @@ class VoiceControlService : Service() {
 
     private fun prepareModelAndStart() {
         try {
-            LibVosk.setLogLevel(LogLevel.WARN)
+            LibVosk.setLogLevel(LogLevel.WARNINGS)
             val modelDirectory = File(filesDir, MODEL_DIR_NAME)
 
             if (!isModelReady(modelDirectory)) {
