@@ -24,6 +24,8 @@ class CommandRouter(private val context: Context) {
 
         return when {
             isCallCommand(cmd) -> if (enabled("feature_call")) handleCall(cmd) else "Функция звонков выключена в настройках."
+            isYouTubeControlCommand(cmd) -> handleYouTubeControl(cmd)
+            isMediaControlCommand(cmd) -> handleMediaControl(cmd)
             cmd.contains("будильник") -> if (enabled("feature_alarm", true)) handleAlarm(cmd) else "Будильник выключен в настройках."
             cmd.contains("youtube") || cmd.contains("ютуб") -> if (enabled("feature_apps", true) && isPackageEnabled("com.google.android.youtube")) handleYouTube(cmd) else "YouTube выключен в настройках приложений."
             cmd.contains("гугл") || cmd.contains("найди") || cmd.contains("поиск") -> if (enabled("feature_search", true)) handleGoogleSearch(cmd) else "Поиск выключен в настройках."
@@ -34,6 +36,92 @@ class CommandRouter(private val context: Context) {
             enabled("feature_apps", true) -> launchSelectedApp(cmd) ?: "Команда не распознана: $rawCommand"
             else -> "Запуск приложений выключен в настройках."
         }
+    }
+
+
+    private fun isYouTubeControlCommand(cmd: String): Boolean =
+        cmd.contains("ютуб") || cmd.contains("youtube") ||
+            cmd.contains("следующее видео") || cmd.contains("следующий ролик") ||
+            cmd.contains("другое видео") || cmd.contains("стоп видео") ||
+            cmd.contains("пауза видео") || cmd.contains("воспроизведи видео") ||
+            cmd.contains("продолжи видео") || cmd.contains("закрой ютуб") ||
+            cmd.contains("сверни ютуб") || cmd.contains("найди на ютубе")
+
+    private fun handleYouTubeControl(cmd: String): String {
+        if (!enabled("feature_apps", true) || !isPackageEnabled("com.google.android.youtube"))
+            return "YouTube выключен в настройках приложений."
+        return when {
+            cmd.contains("следующее видео") || cmd.contains("следующий ролик") || cmd.contains("другое видео") ->
+                if (enabled("feature_youtube_next", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, "Переключаю на следующее видео") else "Переключение видео выключено в настройках."
+            cmd.contains("стоп видео") || cmd.contains("пауза видео") || cmd.contains("останови видео") ->
+                if (enabled("feature_youtube_play", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, "Останавливаю видео") else "Управление воспроизведением выключено в настройках."
+            cmd.contains("воспроизведи видео") || cmd.contains("продолжи видео") || cmd.contains("запусти видео") ->
+                if (enabled("feature_youtube_play", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY, "Продолжаю воспроизведение") else "Управление воспроизведением выключено в настройках."
+            cmd.contains("закрой ютуб") || cmd.contains("сверни ютуб") || cmd.contains("закрыть youtube") ->
+                if (enabled("feature_youtube_close", true)) goHome("Сворачиваю YouTube") else "Сворачивание YouTube выключено в настройках."
+            cmd.contains("найди на ютубе") || cmd.contains("поиск на ютубе") || cmd.contains("поиск видео") -> {
+                if (!enabled("feature_youtube_search", true)) return "Поиск видео на YouTube выключен в настройках."
+                val query = cmd.replace("найди на ютубе", "").replace("поиск на ютубе", "")
+                    .replace("поиск видео", "").replace("найди", "").trim()
+                if (query.isBlank()) return "Скажи, какое видео найти на YouTube."
+                searchYouTube(query)
+            }
+            cmd.contains("ютуб") || cmd.contains("youtube") -> {
+                val query = cmd.replace("открой", "").replace("запусти", "").replace("включи", "")
+                    .replace("ютуб", "").replace("youtube", "").trim()
+                if (query.isNotEmpty() && enabled("feature_youtube_search", true)) searchYouTube(query)
+                else startYouTube()
+            }
+            else -> "Команда YouTube не распознана."
+        }
+    }
+
+    private fun searchYouTube(query: String): String {
+        val intent = Intent(Intent.ACTION_SEARCH).apply {
+            setPackage("com.google.android.youtube")
+            putExtra("query", query)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startSafely(intent, "Ищу на YouTube: $query")
+    }
+
+    private fun startYouTube(): String {
+        val intent = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+            ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        return startSafely(intent, "Открываю YouTube")
+    }
+
+    private fun isMediaControlCommand(cmd: String): Boolean =
+        cmd.contains("следующий трек") || cmd.contains("следующая песня") ||
+            cmd.contains("предыдущий трек") || cmd.contains("предыдущая песня") ||
+            cmd == "пауза" || cmd == "продолжи музыку" || cmd == "воспроизведи музыку" ||
+            cmd == "останови музыку" || cmd == "стоп музыка"
+
+    private fun handleMediaControl(cmd: String): String = when {
+        cmd.contains("следующий") -> if (enabled("feature_media_next", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, "Следующий трек") else "Следующий трек выключен в настройках."
+        cmd.contains("предыдущий") -> if (enabled("feature_media_previous", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Предыдущий трек") else "Предыдущий трек выключен в настройках."
+        else -> if (enabled("feature_media_play", true)) dispatchMediaKey(
+            if (cmd.contains("пауза") || cmd.contains("останови") || cmd.contains("стоп")) android.view.KeyEvent.KEYCODE_MEDIA_PAUSE else android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+            "Отправляю команду воспроизведения"
+        ) else "Управление воспроизведением выключено в настройках."
+    }
+
+    private fun dispatchMediaKey(keyCode: Int, message: String): String = try {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+        val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+        audio.dispatchMediaKeyEvent(down)
+        audio.dispatchMediaKeyEvent(up)
+        message
+    } catch (e: Exception) {
+        "Не удалось управлять медиаплеером: \${e.localizedMessage ?: "ошибка"}"
+    }
+
+    private fun goHome(message: String): String {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return startSafely(intent, message)
     }
 
     private fun isCallCommand(cmd: String): Boolean =
@@ -146,24 +234,7 @@ class CommandRouter(private val context: Context) {
         return startSafely(intent, "Открываю будильник")
     }
 
-    private fun handleYouTube(cmd: String): String {
-        val query = cmd.replace("открой", "").replace("включи", "")
-            .replace("ютуб", "").replace("youtube", "").trim()
-        val intent = if (query.isNotEmpty()) {
-            Intent(Intent.ACTION_SEARCH).apply {
-                setPackage("com.google.android.youtube")
-                putExtra("query", query)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
-                ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com")).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-        }
-        return startSafely(intent, if (query.isEmpty()) "Открываю YouTube" else "Ищу в YouTube: $query")
-    }
+    private fun handleYouTube(cmd: String): String = handleYouTubeControl(cmd)
 
     private fun handleGoogleSearch(cmd: String): String {
         val query = cmd.replace("поиск в гугл", "").replace("в гугле", "")
