@@ -27,14 +27,22 @@ class VoiceControlService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private lateinit var router: CommandRouter
     private var isRunning = false
+    private var isListening = false
+    private var restartScheduled = false
+    private var hasAnnouncedListening = false
     private var lastCommand = ""
     private var lastCommandTime = 0L
+
+    private val restartRunnable = Runnable {
+        restartScheduled = false
+        startListening()
+    }
 
     override fun onCreate() {
         super.onCreate()
         router = CommandRouter(this)
         createNotificationChannel()
-        startForeground(101, buildNotification("Запускаю распознавание речи..."))
+        startForeground(101, buildNotification("Ожидаю голосовую команду"))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -45,43 +53,77 @@ class VoiceControlService : Service() {
         return START_STICKY
     }
 
-    private fun startListening() {
-        if (!isRunning) return
+    // Keep one SpeechRecognizer instance alive. Recreating it after every phrase
+    // causes unnecessary service churn and can produce repeated system sounds.
+    private fun ensureRecognizer(): Boolean {
+        if (recognizer != null) return true
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            publishStatus("На телефоне не найден сервис распознавания речи. Установите/включите приложение Google и русский офлайн-пакет.")
+            publishStatus("Не найден сервис распознавания речи. Проверь приложение Google и русский языковой пакет.")
             scheduleRestart(5000L)
-            return
+            return false
         }
-
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(listener)
+        return try {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(listener)
+            }
+            true
+        } catch (_: Exception) {
+            publishStatus("Не удалось создать распознаватель речи.")
+            scheduleRestart(3000L)
+            false
         }
+    }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+    private fun startListening() {
+        if (!isRunning || isListening || restartScheduled) return
+        if (!ensureRecognizer()) return
+
+        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+
+            // Give the user time to think and speak; silence is normal while waiting.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
         }
+
         try {
-            recognizer?.startListening(intent)
-            publishStatus("Слушаю команды. Голосовой пароль не требуется.")
-        } catch (e: Exception) {
-            publishStatus("Не удалось запустить микрофон: ${e.localizedMessage ?: "ошибка"}")
-            scheduleRestart(2000L)
+            isListening = true
+            recognizer?.startListening(speechIntent)
+            if (!hasAnnouncedListening) {
+                hasAnnouncedListening = true
+                publishStatus("Ожидаю голосовую команду")
+            }
+        } catch (_: Exception) {
+            isListening = false
+            recreateRecognizer()
+            scheduleRestart(1200L)
         }
     }
 
     private fun scheduleRestart(delayMs: Long) {
-        if (!isRunning) return
-        handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ startListening() }, delayMs)
+        if (!isRunning || restartScheduled) return
+        restartScheduled = true
+        handler.postDelayed(restartRunnable, delayMs)
+    }
+
+    private fun recreateRecognizer() {
+        isListening = false
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        recognizer = null
     }
 
     private val listener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
+            isListening = false
             val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val text = alternatives
                 ?.firstOrNull()
@@ -96,17 +138,39 @@ class VoiceControlService : Service() {
                 if (text != lastCommand || now - lastCommandTime > 1500L) {
                     lastCommand = text
                     lastCommandTime = now
-                    publishStatus("Распознано: $text")
                     val result = router.execute(text)
                     publishStatus(result)
                 }
             }
-            scheduleRestart(700L)
+            scheduleRestart(350L)
         }
 
         override fun onError(error: Int) {
-            publishStatus(errorMessage(error))
-            scheduleRestart(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800L else 1000L)
+            isListening = false
+
+            // No speech / no match simply means the user is still thinking.
+            // Do not show an error, toast, or change the notification for silence.
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    scheduleRestart(250L)
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    scheduleRestart(900L)
+                }
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    recreateRecognizer()
+                    scheduleRestart(700L)
+                }
+                else -> {
+                    publishStatus(errorMessage(error))
+                    if (error == SpeechRecognizer.ERROR_AUDIO ||
+                        error == SpeechRecognizer.ERROR_SERVER) {
+                        recreateRecognizer()
+                    }
+                    scheduleRestart(1200L)
+                }
+            }
         }
 
         override fun onReadyForSpeech(params: Bundle?) {}
@@ -119,14 +183,11 @@ class VoiceControlService : Service() {
     }
 
     private fun errorMessage(error: Int): String = when (error) {
-        SpeechRecognizer.ERROR_AUDIO -> "Ошибка аудиозаписи. Проверьте микрофон."
-        SpeechRecognizer.ERROR_CLIENT -> "Ошибка клиента распознавания речи."
+        SpeechRecognizer.ERROR_AUDIO -> "Ошибка микрофона. Проверь разрешение и работу микрофона."
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон."
-        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Проблема с сетью или сервером распознавания."
-        SpeechRecognizer.ERROR_NO_MATCH -> "Речь не распознана. Повторите команду."
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не услышал речь. Скажите команду."
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Распознаватель занят, повторяю запуск."
-        SpeechRecognizer.ERROR_SERVER -> "Ошибка сервера распознавания."
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет связи с сервисом распознавания речи."
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Распознаватель занят, продолжаю ожидание."
+        SpeechRecognizer.ERROR_SERVER -> "Временная ошибка сервиса распознавания."
         else -> "Ошибка распознавания речи: $error"
     }
 
@@ -141,7 +202,10 @@ class VoiceControlService : Service() {
             CHANNEL_ID,
             "Голосовое управление телефоном",
             NotificationManager.IMPORTANCE_LOW
-        )
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+        }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -151,14 +215,17 @@ class VoiceControlService : Service() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
             .build()
     }
 
     override fun onDestroy() {
         isRunning = false
+        isListening = false
+        restartScheduled = false
         handler.removeCallbacksAndMessages(null)
-        recognizer?.destroy()
-        recognizer = null
+        recreateRecognizer()
         super.onDestroy()
     }
 
