@@ -12,6 +12,8 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
+import android.widget.LinearLayout
+import android.widget.Button
 import org.json.JSONObject
 
 class AppLearningAccessibilityService : AccessibilityService() {
@@ -31,11 +33,16 @@ class AppLearningAccessibilityService : AccessibilityService() {
 
     private var learningBadge: TextView? = null
     private var windowManager: WindowManager? = null
+    private var floatingPanel: LinearLayout? = null
+    private var floatingParams: WindowManager.LayoutParams? = null
+    private var panelWidth = 230
+    private var collapsed = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         active = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        showFloatingPanel()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -89,6 +96,123 @@ class AppLearningAccessibilityService : AccessibilityService() {
         } finally {
             node.recycle()
         }
+    }
+
+
+    private fun showFloatingPanel() {
+        if (floatingPanel != null) return
+        val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+        panelWidth = prefs.getInt("floating_panel_width", 230).coerceIn(170, 330)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(8, 7, 8, 7)
+            background = GradientDrawable().apply {
+                setColor(0xEE202832.toInt())
+                cornerRadius = 18f
+                setStroke(2, 0xFF65B5FF.toInt())
+            }
+            elevation = 18f
+        }
+        val header = TextView(this).apply {
+            text = "☰  WAKE-AK — перетащи"
+            textSize = 14f
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding(8, 8, 8, 8)
+        }
+        header.setOnTouchListener(object : android.view.View.OnTouchListener {
+            var sx = 0
+            var sy = 0
+            var rx = 0f
+            var ry = 0f
+            override fun onTouch(v: android.view.View, e: android.view.MotionEvent): Boolean {
+                val lp = floatingParams ?: return false
+                if (e.action == android.view.MotionEvent.ACTION_DOWN) {
+                    sx = lp.x; sy = lp.y; rx = e.rawX; ry = e.rawY
+                    return true
+                }
+                if (e.action == android.view.MotionEvent.ACTION_MOVE) {
+                    lp.x = (sx + (e.rawX-rx).toInt()).coerceAtLeast(0)
+                    lp.y = (sy + (e.rawY-ry).toInt()).coerceAtLeast(0)
+                    try { windowManager?.updateViewLayout(root, lp) } catch (_: Exception) {}
+                    return true
+                }
+                return e.action == android.view.MotionEvent.ACTION_UP
+            }
+        })
+        root.addView(header)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addButton(label: String, action: () -> Unit) {
+            row.addView(Button(this).apply {
+                text = label
+                textSize = 10f
+                minWidth = 0
+                setPadding(2, 2, 2, 2)
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, 44, 1f))
+        }
+        addButton("Команды") {
+            try { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+        }
+        addButton("Голос") {
+            val running = prefs.getBoolean("voice_service_running", false)
+            if (running) {
+                stopService(Intent(this, VoiceControlService::class.java))
+                prefs.edit().putBoolean("voice_service_running", false).apply()
+            } else {
+                try {
+                    androidx.core.content.ContextCompat.startForegroundService(this, Intent(this, VoiceControlService::class.java))
+                    prefs.edit().putBoolean("voice_service_running", true).apply()
+                } catch (_: Exception) {}
+            }
+        }
+        addButton("−") { changePanelWidth(-20) }
+        addButton("+") { changePanelWidth(20) }
+        root.addView(row)
+        val fold = TextView(this).apply {
+            text = "Свернуть / развернуть"
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding(4, 7, 4, 4)
+            setOnClickListener {
+                collapsed = !collapsed
+                row.visibility = if (collapsed) android.view.View.GONE else android.view.View.VISIBLE
+                val lp = floatingParams
+                if (lp != null) {
+                    lp.width = if (collapsed) 150 else panelWidth
+                    try { windowManager?.updateViewLayout(root, lp) } catch (_: Exception) {}
+                }
+            }
+        }
+        root.addView(fold)
+        val params = WindowManager.LayoutParams(
+            panelWidth, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 150 }
+        try {
+            windowManager?.addView(root, params)
+            floatingPanel = root
+            floatingParams = params
+        } catch (_: Exception) {}
+    }
+
+    private fun changePanelWidth(delta: Int) {
+        panelWidth = (panelWidth + delta).coerceIn(170, 330)
+        getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putInt("floating_panel_width", panelWidth).apply()
+        val lp = floatingParams ?: return
+        if (!collapsed) {
+            lp.width = panelWidth
+            try { floatingPanel?.let { windowManager?.updateViewLayout(it, lp) } } catch (_: Exception) {}
+        }
+    }
+
+    private fun removeFloatingPanel() {
+        val panel = floatingPanel ?: return
+        try { windowManager?.removeView(panel) } catch (_: Exception) {}
+        floatingPanel = null
+        floatingParams = null
     }
 
     private fun showLearningBadge() {
@@ -193,6 +317,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         removeLearningBadge()
+        removeFloatingPanel()
         if (active === this) active = null
         super.onDestroy()
     }
