@@ -52,6 +52,7 @@ class VoiceControlService : Service() {
     private var lastCommand = ""
     private var lastCommandTime = 0L
     private var hasAnnouncedListening = false
+    @Volatile private var lastPartialStatusTime = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -170,8 +171,13 @@ class VoiceControlService : Service() {
             }
 
             override fun onPartialResult(hypothesis: String?) {
-                // Partial hypotheses are intentionally ignored to avoid executing
-                // incomplete commands while the user is still speaking.
+                // Show live diagnostic feedback without executing incomplete commands.
+                val partial = extractRecognizedText(hypothesis, "partial")
+                val now = System.currentTimeMillis()
+                if (partial.isNotBlank() && now - lastPartialStatusTime >= 700L) {
+                    lastPartialStatusTime = now
+                    postStatus("Слышу: $partial")
+                }
             }
 
             override fun onFinalResult(hypothesis: String?) {
@@ -191,32 +197,37 @@ class VoiceControlService : Service() {
         })
         if (!hasAnnouncedListening) {
             hasAnnouncedListening = true
-            postStatus("Слушаю команды — видео можно смотреть без системных сигналов")
+            postStatus("Микрофон запущен. Скажи команду; во время речи должно появиться «Слышу…»")
+        }
+    }
+
+    private fun extractRecognizedText(hypothesis: String?, field: String = "text"): String {
+        if (hypothesis.isNullOrBlank()) return ""
+        return try {
+            JSONObject(hypothesis).optString(field).trim()
+        } catch (_: Exception) {
+            hypothesis.trim()
         }
     }
 
     private fun handleRecognizedText(hypothesis: String?) {
         if (!isRunning || hypothesis.isNullOrBlank()) return
-        val recognized = try {
-            JSONObject(hypothesis).optString("text")
-        } catch (_: Exception) {
-            ""
-        }
-        val text = recognized.lowercase(java.util.Locale("ru", "RU"))
+        val recognized = extractRecognizedText(hypothesis)
+        val command = recognized.lowercase(java.util.Locale("ru", "RU"))
             .replace(Regex("[^а-яёa-z0-9 ]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (text.isBlank()) return
+        if (command.isBlank()) return
 
         val now = System.currentTimeMillis()
-        if (text == lastCommand && now - lastCommandTime < 1500L) return
-        lastCommand = text
+        if (command == lastCommand && now - lastCommandTime < 1500L) return
+        lastCommand = command
         lastCommandTime = now
 
         handler.post {
             if (!isRunning) return@post
-            val result = router.execute(text)
-            publishStatus(result)
+            val result = router.execute(command)
+            publishStatus("Распознано: «$command». $result")
         }
     }
 
