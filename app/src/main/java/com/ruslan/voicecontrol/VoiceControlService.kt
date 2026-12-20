@@ -103,8 +103,14 @@ class VoiceControlService : Service() {
     }
 
     private fun handleRecognizedText(text: String) {
-        if (text.isNotBlank()) {
-            runCommand(text)
+        if (!awaitingCommand && text.contains(WAKE_WORD)) {
+            awaitingCommand = true
+            val afterWake = text.substringAfter(WAKE_WORD).trim()
+            publishStatus("Активировано «Руслан». Скажите команду...")
+            if (afterWake.length >= 2) {
+                runCommand(afterWake)
+            }
+            return
         }
 
         if (awaitingCommand) {
