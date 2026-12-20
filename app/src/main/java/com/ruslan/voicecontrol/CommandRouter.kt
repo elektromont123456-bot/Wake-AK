@@ -42,9 +42,9 @@ class CommandRouter(private val context: Context) {
     private fun isYouTubeControlCommand(cmd: String): Boolean =
         cmd.contains("ютуб") || cmd.contains("youtube") ||
             cmd.contains("следующее видео") || cmd.contains("следующий ролик") ||
-            cmd.contains("другое видео") || cmd.contains("стоп видео") ||
+            cmd.contains("другое видео") || cmd.contains("стоп видео") || cmd.contains("останови видео") ||
             cmd.contains("пауза видео") || cmd.contains("воспроизведи видео") ||
-            cmd.contains("продолжи видео") || cmd.contains("закрой ютуб") ||
+            cmd.contains("продолжи видео") || cmd.contains("воспроизвести видео") || cmd.contains("закрой ютуб") || cmd.contains("закрыть ютуб") ||
             cmd.contains("сверни ютуб") || cmd.contains("найди на ютубе")
 
     private fun handleYouTubeControl(cmd: String): String {
@@ -55,9 +55,9 @@ class CommandRouter(private val context: Context) {
                 if (enabled("feature_youtube_next", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, "Переключаю на следующее видео") else "Переключение видео выключено в настройках."
             cmd.contains("стоп видео") || cmd.contains("пауза видео") || cmd.contains("останови видео") ->
                 if (enabled("feature_youtube_play", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, "Останавливаю видео") else "Управление воспроизведением выключено в настройках."
-            cmd.contains("воспроизведи видео") || cmd.contains("продолжи видео") || cmd.contains("запусти видео") ->
+            cmd.contains("воспроизведи видео") || cmd.contains("воспроизвести видео") || cmd.contains("продолжи видео") || cmd.contains("запусти видео") ->
                 if (enabled("feature_youtube_play", true)) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY, "Продолжаю воспроизведение") else "Управление воспроизведением выключено в настройках."
-            cmd.contains("закрой ютуб") || cmd.contains("сверни ютуб") || cmd.contains("закрыть youtube") ->
+            cmd.contains("закрой ютуб") || cmd.contains("закрыть ютуб") || cmd.contains("выключи ютуб") || cmd.contains("сверни ютуб") || cmd.contains("закрыть youtube") ->
                 if (enabled("feature_youtube_close", true)) goHome("Сворачиваю YouTube") else "Сворачивание YouTube выключено в настройках."
             cmd.contains("найди на ютубе") || cmd.contains("найди видео на ютубе") || cmd.contains("поиск на ютубе") || cmd.contains("поиск видео") -> {
                 if (!enabled("feature_youtube_search", true)) return "Поиск видео на YouTube выключен в настройках."
