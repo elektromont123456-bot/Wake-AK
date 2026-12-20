@@ -29,15 +29,18 @@ class AppLearningAccessibilityService : AccessibilityService() {
         if (!prefs.getBoolean("learning_active", false)) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
-        val node = event.source
+        val expectedPackage = prefs.getString("learning_target_package", null) ?: return
+        if (pkg != expectedPackage) return
+        val node = event.source ?: return
         val rect = Rect()
-        node?.getBoundsInScreen(rect)
-        val label = listOf(node?.text?.toString(), node?.contentDescription?.toString(),
-            node?.viewIdResourceName?.substringAfterLast('/')).firstOrNull { !it.isNullOrBlank() } ?: "Кнопка"
+        node.getBoundsInScreen(rect)
+        if (rect.isEmpty) { node.recycle(); return }
+        val label = listOf(node.text?.toString(), node.contentDescription?.toString(),
+            node.viewIdResourceName?.substringAfterLast('/')).firstOrNull { !it.isNullOrBlank() } ?: "Кнопка"
         val data = JSONObject().apply {
             put("package", pkg); put("viewId", node?.viewIdResourceName ?: "")
-            put("text", node?.text?.toString() ?: "")
-            put("description", node?.contentDescription?.toString() ?: "")
+            put("text", node.text?.toString() ?: "")
+            put("description", node.contentDescription?.toString() ?: "")
             put("label", label); put("centerX", rect.centerX()); put("centerY", rect.centerY())
         }
         prefs.edit().putString("pending_learning", data.toString()).putBoolean("learning_active", false).apply()
