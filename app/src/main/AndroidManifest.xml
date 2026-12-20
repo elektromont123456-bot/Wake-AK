@@ -49,6 +49,8 @@
             android:name=".AppVoiceLearningActivity"
             android:exported="false" />
 
+        <activity android:name=".CommandManagerActivity" android:exported="false" />
+
         <activity
             android:name=".SettingsActivity"
             android:exported="false" />
