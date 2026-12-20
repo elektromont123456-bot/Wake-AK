@@ -64,6 +64,10 @@ class MainActivity : AppCompatActivity() {
         val stopBtn = Button(this).apply {
             text = "Остановить управление"
         }
+        val learnAppsBtn = Button(this).apply {
+            text = "Обучить запуску приложений"
+            setOnClickListener { startActivity(Intent(this@MainActivity, AppVoiceLearningActivity::class.java)) }
+        }
         val settingsBtn = Button(this).apply {
             text = "Настроить приложения и функции"
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
@@ -82,6 +86,7 @@ class MainActivity : AppCompatActivity() {
             addView(startBtn)
             addView(stopBtn)
             addView(settingsBtn)
+            addView(learnAppsBtn)
             addView(statusView)
         }
         setContentView(root)
