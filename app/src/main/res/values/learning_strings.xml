@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_learning_accessibility_description">Wake-AK записывает выбранное нажатие для создания голосовой команды. Действия выполняются только по сохранённым командам пользователя.</string>
+</resources>
