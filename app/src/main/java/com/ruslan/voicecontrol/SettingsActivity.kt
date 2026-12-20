@@ -61,6 +61,25 @@ class SettingsActivity : AppCompatActivity() {
         addFeature(content, "Запуск выбранных приложений", "feature_apps", true)
 
         content.addView(TextView(this).apply {
+            text = "Управление YouTube"
+            textSize = 20f
+            setPadding(0, 24, 0, 8)
+        })
+        addFeature(content, "Поиск видео на YouTube", "feature_youtube_search", true)
+        addFeature(content, "Воспроизведение и пауза видео", "feature_youtube_play", true)
+        addFeature(content, "Следующее видео / другой ролик", "feature_youtube_next", true)
+        addFeature(content, "Сворачивание YouTube", "feature_youtube_close", true)
+
+        content.addView(TextView(this).apply {
+            text = "Управление другими медиаплеерами"
+            textSize = 20f
+            setPadding(0, 24, 0, 8)
+        })
+        addFeature(content, "Воспроизвести / пауза", "feature_media_play", true)
+        addFeature(content, "Следующий трек", "feature_media_next", true)
+        addFeature(content, "Предыдущий трек", "feature_media_previous", true)
+
+        content.addView(TextView(this).apply {
             text = "Приложения"
             textSize = 20f
             setPadding(0, 24, 0, 8)
