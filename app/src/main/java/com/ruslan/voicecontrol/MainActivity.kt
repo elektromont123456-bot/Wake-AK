@@ -17,14 +17,24 @@ import androidx.core.content.ContextCompat
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusView: TextView
+    private var startRequestedAfterPermission = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        statusView.text = if (granted) {
-            "Микрофон разрешён. Нажмите «Запустить управление»."
+        if (granted && startRequestedAfterPermission) {
+            startRequestedAfterPermission = false
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, VoiceControlService::class.java)
+            )
+            statusView.text = "Микрофон разрешён. Запускаю голосовое управление…"
         } else {
-            "Для голосового управления необходимо разрешить доступ к микрофону."
+            statusView.text = if (granted) {
+                "Микрофон разрешён. Нажмите «Запустить управление»."
+            } else {
+                "Для голосового управления необходимо разрешить доступ к микрофону."
+            }
         }
     }
 
@@ -78,6 +88,7 @@ class MainActivity : AppCompatActivity() {
 
         startBtn.setOnClickListener {
             if (!hasMicPermission()) {
+                startRequestedAfterPermission = true
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 return@setOnClickListener
             }
