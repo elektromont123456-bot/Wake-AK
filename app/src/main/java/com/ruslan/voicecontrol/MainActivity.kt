@@ -13,23 +13,18 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusView: TextView
-    private lateinit var verifier: VoiceprintVerifier
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         statusView.text = if (granted) {
-            "Микрофон разрешён. Запишите голос или запустите сервис."
+            "Микрофон разрешён. Нажмите «Запустить управление»."
         } else {
-            "Нужно разрешение на микрофон."
+            "Для голосового управления необходимо разрешить доступ к микрофону."
         }
     }
 
@@ -42,52 +37,57 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        verifier = VoiceprintVerifier(this)
 
-        val enrollBtn = Button(this).apply { text = "Записать голос владельца (2.5 сек)" }
-        val startBtn = Button(this).apply { text = "Запустить сервис («Руслан»)" }
-        val stopBtn = Button(this).apply { text = "Остановить сервис" }
-        statusView = TextView(this).apply {
-            text = if (verifier.hasOwnerProfile()) "Эталон голоса найден" else "Эталон голоса не задан"
+        val titleView = TextView(this).apply {
+            text = "Голосовое управление телефоном"
+            textSize = 22f
+            setPadding(0, 0, 0, 20)
+        }
+        val helpView = TextView(this).apply {
+            text = "Голосовой пароль и запись голоса не нужны. Запустите сервис и сразу произносите команды: «открой YouTube», «позвони…», «сделай громче», «поставь будильник на 7:30»."
             textSize = 16f
-            setPadding(0, 32, 0, 0)
+            setPadding(0, 0, 0, 24)
+        }
+        val startBtn = Button(this).apply {
+            text = "Запустить управление телефоном"
+        }
+        val stopBtn = Button(this).apply {
+            text = "Остановить управление"
+        }
+        statusView = TextView(this).apply {
+            text = "Управление остановлено."
+            textSize = 16f
+            setPadding(0, 24, 0, 0)
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 64, 48, 48)
-            addView(enrollBtn)
+            setPadding(40, 56, 40, 40)
+            addView(titleView)
+            addView(helpView)
             addView(startBtn)
             addView(stopBtn)
             addView(statusView)
         }
         setContentView(root)
 
-        ensureMicPermission()
-
-        enrollBtn.setOnClickListener {
-            if (!hasMicPermission()) return@setOnClickListener ensureMicPermission()
-            statusView.text = "Говорите в микрофон для записи эталона..."
-            lifecycleScope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    verifier.enrollOwnerVoice { msg ->
-                        runOnUiThread { statusView.text = msg }
-                    }
-                }
-                if (!ok) statusView.text = "Не удалось записать эталон голоса"
-            }
-        }
-
         startBtn.setOnClickListener {
-            if (!hasMicPermission()) return@setOnClickListener ensureMicPermission()
-            val intent = Intent(this, VoiceControlService::class.java)
-            ContextCompat.startForegroundService(this, intent)
-            statusView.text = "Сервис запущен. Скажите «Руслан»"
+            if (!hasMicPermission()) {
+                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                return@setOnClickListener
+            }
+            val serviceIntent = Intent(this, VoiceControlService::class.java)
+            ContextCompat.startForegroundService(this, serviceIntent)
+            statusView.text = "Запускаю микрофон. Голосовой пароль не требуется — произносите команду."
         }
 
         stopBtn.setOnClickListener {
             stopService(Intent(this, VoiceControlService::class.java))
-            statusView.text = "Сервис остановлен"
+            statusView.text = "Управление остановлено."
+        }
+
+        if (!hasMicPermission()) {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -106,11 +106,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hasMicPermission(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
-    private fun ensureMicPermission() {
-        if (!hasMicPermission()) {
-            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 }
