@@ -5,30 +5,21 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
-import org.json.JSONObject
-import org.vosk.LibVosk
-import org.vosk.LogLevel
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.SpeechService
-import java.io.BufferedInputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Executors
-import java.util.zip.ZipInputStream
+import java.util.Locale
 
 /**
- * Continuous offline voice recognition.
+ * Android's native speech recognizer.
  *
- * Unlike Android SpeechRecognizer, Vosk reads microphone frames continuously:
- * it does not restart recognition every few seconds, play recognizer beeps,
- * or repeatedly request audio focus from media players.
+ * One recognizer instance is reused. Listening is restarted only after a
+ * result/timeout, with guarded delayed retries to avoid ERROR_RECOGNIZER_BUSY.
  */
 class VoiceControlService : Service() {
 
@@ -36,205 +27,171 @@ class VoiceControlService : Service() {
         const val CHANNEL_ID = "ruslan_voice_channel"
         const val ACTION_STATUS = "com.ruslan.voicecontrol.STATUS"
         const val EXTRA_STATUS = "status"
-
-        private const val MODEL_URL =
-            "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
-        private const val MODEL_DIR_NAME = "vosk-model-small-ru-0.22"
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    private var recognizer: SpeechRecognizer? = null
     private lateinit var router: CommandRouter
 
     @Volatile private var isRunning = false
-    @Volatile private var model: Model? = null
-    @Volatile private var speechService: SpeechService? = null
+    private var isListening = false
+    private var restartScheduled = false
+    private var hasAnnouncedListening = false
     private var lastCommand = ""
     private var lastCommandTime = 0L
-    private var hasAnnouncedListening = false
-    @Volatile private var lastPartialStatusTime = 0L
+
+    private val restartRunnable = Runnable {
+        restartScheduled = false
+        startListening()
+    }
 
     override fun onCreate() {
         super.onCreate()
         router = CommandRouter(this)
         createNotificationChannel()
-        startForeground(101, buildNotification("Подготавливаю распознавание речи"))
+        startForeground(101, buildNotification("Ожидаю голосовую команду"))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!isRunning) {
             isRunning = true
-            worker.execute { prepareModelAndStart() }
+            startListening()
         }
         return START_STICKY
     }
 
-    private fun prepareModelAndStart() {
-        try {
-            LibVosk.setLogLevel(LogLevel.WARNINGS)
-            val modelDirectory = File(filesDir, MODEL_DIR_NAME)
-
-            if (!isModelReady(modelDirectory)) {
-                postStatus("Загружаю русскую модель распознавания (около 45 МБ, один раз)")
-                downloadAndExtractModel(modelDirectory)
-            }
-
-            if (!isRunning) return
-
-            val loadedModel = Model(modelDirectory.absolutePath)
-            model = loadedModel
-            startContinuousRecognition(loadedModel)
-        } catch (e: Exception) {
-            postStatus("Не удалось запустить распознавание: ${e.localizedMessage ?: "ошибка модели"}")
+    private fun ensureRecognizer(): Boolean {
+        if (recognizer != null) return true
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            publishStatus("Не найден сервис распознавания речи. Проверь Google и русский языковой пакет.")
+            scheduleRestart(5000L)
+            return false
         }
-    }
-
-    private fun isModelReady(directory: File): Boolean {
-        return File(directory, "am/final.mdl").isFile &&
-            File(directory, "conf/model.conf").isFile &&
-            File(directory, "graph").isDirectory
-    }
-
-    private fun downloadAndExtractModel(destination: File) {
-        val archive = File(cacheDir, "vosk-model-ru.zip")
-        val staging = File(filesDir, "vosk-model-installing")
-        if (staging.exists()) staging.deleteRecursively()
-        if (archive.exists()) archive.delete()
-
-        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 60000
-            instanceFollowRedirects = true
-            requestMethod = "GET"
-        }
-
-        try {
-            connection.connect()
-            if (connection.responseCode !in 200..299) {
-                throw IllegalStateException("сервер модели ответил ${connection.responseCode}")
-            }
-            connection.inputStream.use { input ->
-                FileOutputStream(archive).use { output -> input.copyTo(output) }
-            }
-        } finally {
-            connection.disconnect()
-        }
-
-        if (!isRunning) {
-            archive.delete()
-            return
-        }
-
-        staging.mkdirs()
-        ZipInputStream(BufferedInputStream(archive.inputStream())).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                val relative = entry.name.substringAfter('/', "")
-                if (relative.isNotEmpty()) {
-                    val outputFile = File(staging, relative)
-                    val canonicalRoot = staging.canonicalPath + File.separator
-                    if (!outputFile.canonicalPath.startsWith(canonicalRoot)) {
-                        throw SecurityException("Недопустимый путь в архиве модели")
-                    }
-                    if (entry.isDirectory) {
-                        outputFile.mkdirs()
-                    } else {
-                        outputFile.parentFile?.mkdirs()
-                        FileOutputStream(outputFile).use { output -> zip.copyTo(output) }
-                    }
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        archive.delete()
-
-        if (!isModelReady(staging)) {
-            staging.deleteRecursively()
-            throw IllegalStateException("архив модели неполный или повреждён")
-        }
-        if (destination.exists()) destination.deleteRecursively()
-        if (!staging.renameTo(destination)) {
-            staging.copyRecursively(destination, overwrite = true)
-            staging.deleteRecursively()
-        }
-    }
-
-    private fun startContinuousRecognition(loadedModel: Model) {
-        if (!isRunning) return
-        val recognizer = Recognizer(loadedModel, 16000.0f)
-        val service = SpeechService(recognizer, 16000.0f)
-        speechService = service
-        service.startListening(object : org.vosk.android.RecognitionListener {
-            override fun onResult(hypothesis: String?) {
-                handleRecognizedText(hypothesis)
-            }
-
-            override fun onPartialResult(hypothesis: String?) {
-                // Show live diagnostic feedback without executing incomplete commands.
-                val partial = extractRecognizedText(hypothesis, "partial")
-                val now = System.currentTimeMillis()
-                if (partial.isNotBlank() && now - lastPartialStatusTime >= 700L) {
-                    lastPartialStatusTime = now
-                    postStatus("Слышу: $partial")
-                }
-            }
-
-            override fun onFinalResult(hypothesis: String?) {
-                handleRecognizedText(hypothesis)
-            }
-
-            override fun onError(exception: Exception?) {
-                if (isRunning) {
-                    postStatus("Ошибка микрофона: ${exception?.localizedMessage ?: "неизвестная ошибка"}")
-                }
-            }
-
-            override fun onTimeout() {
-                // Vosk's microphone service normally stays active until stopped.
-                // No periodic restart is required here.
-            }
-        })
-        if (!hasAnnouncedListening) {
-            hasAnnouncedListening = true
-            postStatus("Микрофон запущен. Скажи команду; во время речи должно появиться «Слышу…»")
-        }
-    }
-
-    private fun extractRecognizedText(hypothesis: String?, field: String = "text"): String {
-        if (hypothesis.isNullOrBlank()) return ""
         return try {
-            JSONObject(hypothesis).optString(field).trim()
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(listener)
+            }
+            true
         } catch (_: Exception) {
-            hypothesis.trim()
+            publishStatus("Не удалось создать распознаватель речи.")
+            scheduleRestart(3000L)
+            false
         }
     }
 
-    private fun handleRecognizedText(hypothesis: String?) {
-        if (!isRunning || hypothesis.isNullOrBlank()) return
-        val recognized = extractRecognizedText(hypothesis)
-        val command = recognized.lowercase(java.util.Locale("ru", "RU"))
-            .replace(Regex("[^а-яёa-z0-9 ]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        if (command.isBlank()) return
+    private fun startListening() {
+        if (!isRunning || isListening || restartScheduled) return
+        if (!ensureRecognizer()) return
 
-        val now = System.currentTimeMillis()
-        if (command == lastCommand && now - lastCommandTime < 1500L) return
-        lastCommand = command
-        lastCommandTime = now
+        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
 
-        handler.post {
-            if (!isRunning) return@post
-            val result = router.execute(command)
-            publishStatus("Распознано: «$command». $result")
+            // Longer end-of-speech window helps avoid cutting off longer phrases.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+        }
+
+        try {
+            isListening = true
+            recognizer?.startListening(speechIntent)
+            if (!hasAnnouncedListening) {
+                hasAnnouncedListening = true
+                publishStatus("Ожидаю голосовую команду")
+            }
+        } catch (_: Exception) {
+            isListening = false
+            recreateRecognizer()
+            scheduleRestart(1500L)
         }
     }
 
-    private fun postStatus(message: String) {
-        handler.post {
-            if (isRunning) publishStatus(message)
+    private fun scheduleRestart(delayMs: Long) {
+        if (!isRunning || restartScheduled) return
+        restartScheduled = true
+        handler.postDelayed(restartRunnable, delayMs)
+    }
+
+    private fun recreateRecognizer() {
+        isListening = false
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {
         }
+        recognizer = null
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onResults(results: Bundle?) {
+            isListening = false
+            val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val text = alternatives
+                ?.firstOrNull()
+                ?.lowercase(Locale("ru", "RU"))
+                ?.replace(Regex("[^а-яёa-z0-9 ]"), " ")
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+                .orEmpty()
+
+            if (text.isNotBlank()) {
+                val now = System.currentTimeMillis()
+                if (text != lastCommand || now - lastCommandTime > 1800L) {
+                    lastCommand = text
+                    lastCommandTime = now
+                    val result = router.execute(text)
+                    publishStatus("Распознано: «$text». $result")
+                }
+            }
+            scheduleRestart(550L)
+        }
+
+        override fun onError(error: Int) {
+            isListening = false
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> scheduleRestart(450L)
+
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleRestart(1400L)
+
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    recreateRecognizer()
+                    scheduleRestart(1000L)
+                }
+
+                else -> {
+                    publishStatus(errorMessage(error))
+                    if (error == SpeechRecognizer.ERROR_AUDIO ||
+                        error == SpeechRecognizer.ERROR_SERVER) {
+                        recreateRecognizer()
+                    }
+                    scheduleRestart(1800L)
+                }
+            }
+        }
+
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun errorMessage(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_AUDIO -> "Ошибка микрофона. Проверь разрешение и микрофон."
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон."
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет связи с сервисом распознавания речи."
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Распознаватель занят, продолжаю ожидание."
+        SpeechRecognizer.ERROR_SERVER -> "Временная ошибка сервиса распознавания."
+        else -> "Ошибка распознавания речи: $error"
     }
 
     private fun publishStatus(message: String) {
@@ -268,13 +225,10 @@ class VoiceControlService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        worker.shutdownNow()
-        speechService?.stop()
-        speechService?.shutdown()
-        speechService = null
-        model?.close()
-        model = null
+        isListening = false
+        restartScheduled = false
         handler.removeCallbacksAndMessages(null)
+        recreateRecognizer()
         super.onDestroy()
     }
 
