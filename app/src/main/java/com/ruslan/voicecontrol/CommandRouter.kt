@@ -64,7 +64,7 @@ class CommandRouter(private val context: Context) {
         } catch (e: SecurityException) {
             "Android не разрешил звонок. Проверь разрешение Телефон."
         } catch (e: Exception) {
-            "Не удалось начать звонок: \${e.localizedMessage ?: "ошибка"}"
+            "Не удалось начать звонок: ${e.localizedMessage ?: "ошибка"}"
         }
     }
 
