@@ -24,6 +24,17 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Inspect sherpa API classes
+        run: |
+          find ~/.gradle/caches/modules-2/files-2.1 -iname '*sherpa*' -type f -print
+          AAR=$(find ~/.gradle/caches/modules-2/files-2.1 -iname '*sherpa*.aar' | head -n 1)
+          if [ -n "$AAR" ]; then
+            unzip -p "$AAR" classes.jar > /tmp/sherpa-api.jar
+            javap -classpath /tmp/sherpa-api.jar com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig || true
+            javap -classpath /tmp/sherpa-api.jar com.k2fsa.sherpa.onnx.OfflineModelConfig || true
+            javap -classpath /tmp/sherpa-api.jar com.k2fsa.sherpa.onnx.VadModelConfig || true
+          fi
+
       - name: Assemble Debug APK
         run: gradle assembleDebug --stacktrace
 
