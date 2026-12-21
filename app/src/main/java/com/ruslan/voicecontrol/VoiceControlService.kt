@@ -116,7 +116,7 @@ class VoiceControlService : Service() {
             recognizer = OfflineRecognizer(config = recognizerConfig)
 
             val silero = SileroVadModelConfig().apply {
-                model = vadFile.absolutePath
+                this.model = vadFile.absolutePath
                 threshold = 0.58f
                 minSilenceDuration = 0.45f
                 minSpeechDuration = 0.30f
