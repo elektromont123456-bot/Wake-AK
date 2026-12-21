@@ -48,6 +48,8 @@
 
         <activity android:name=".LearningPanelActivity" android:exported="false" android:resizeableActivity="true" />
 
+        <activity android:name=".VoiceProfileActivity" android:exported="false" />
+
         <activity
             android:name=".AppVoiceLearningActivity"
             android:exported="false" />
