@@ -25,6 +25,15 @@ class CommandRouter(private val context: Context) {
         runLearnedAppCommand(cmd)?.let { return it }
         runLearnedCommand(cmd)?.let { return it }
 
+        // After opening YouTube, the next spoken search phrase is routed there
+        // for two minutes, so the user can say "Открой YouTube" then "Ищи музыку".
+        val youtubeUntil = prefs.getLong("youtube_search_until", 0L)
+        if (youtubeUntil > System.currentTimeMillis() && isGenericSearchPhrase(cmd)) {
+            return searchYouTube(extractSearchQuery(cmd))
+        } else if (youtubeUntil != 0L && youtubeUntil <= System.currentTimeMillis()) {
+            prefs.edit().remove("youtube_search_until").apply()
+        }
+
         return when {
             isCallCommand(cmd) -> if (enabled("feature_call")) handleCall(cmd) else "Функция звонков выключена в настройках."
             isYouTubeControlCommand(cmd) -> handleYouTubeControl(cmd)
@@ -125,7 +134,16 @@ class CommandRouter(private val context: Context) {
         }
     }
 
+    private fun isGenericSearchPhrase(cmd: String): Boolean =
+        cmd.startsWith("ищи ") || cmd.startsWith("найди ") ||
+            cmd.startsWith("поиск ") || cmd.startsWith("поищи ")
+
+    private fun extractSearchQuery(cmd: String): String =
+        cmd.replace(Regex("^(ищи|найди|поиск|поищи)\\s+"), "").trim()
+
     private fun searchYouTube(query: String): String {
+        if (query.isBlank()) return "Скажи, что найти на YouTube."
+        prefs.edit().remove("youtube_search_until").apply()
         val intent = Intent(Intent.ACTION_SEARCH).apply {
             setPackage("com.google.android.youtube")
             putExtra("query", query)
@@ -135,6 +153,7 @@ class CommandRouter(private val context: Context) {
     }
 
     private fun startYouTube(): String {
+        prefs.edit().putLong("youtube_search_until", System.currentTimeMillis() + 120_000L).apply()
         val intent = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
             ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
@@ -222,8 +241,16 @@ class CommandRouter(private val context: Context) {
                 val displayName = cursor.getString(nameIndex) ?: continue
                 val number = cursor.getString(numberIndex) ?: continue
                 val normalizedContact = normalize(displayName)
-                if (normalizedContact.contains(wanted) || wanted.contains(normalizedContact)) {
-                    if (results.none { it.second == number }) results.add(displayName to number)
+                val contactTokens = normalizedContact.split(" ").filter { it.isNotBlank() }
+                val wantedTokens = wanted.split(" ").filter { it.isNotBlank() }
+                val nameMatches = normalizedContact == wanted ||
+                    normalizedContact.contains(wanted) ||
+                    contactTokens.any { token -> token == wanted || token.startsWith(wanted) } ||
+                    (wantedTokens.size > 1 && wantedTokens.all { token ->
+                        contactTokens.any { it.startsWith(token) || token.startsWith(it) }
+                    })
+                if (nameMatches && results.none { it.second == number }) {
+                    results.add(displayName to number)
                 }
             }
         }
