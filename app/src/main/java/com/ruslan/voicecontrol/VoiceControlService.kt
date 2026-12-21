@@ -135,6 +135,7 @@ class VoiceControlService : Service() {
         } catch (e: Exception) {
             publish("Ошибка голосового движка: ${e.message ?: "не удалось запустить"}. Проверь интернет и перезапусти управление.")
             running = false
+            stopSelf()
         } finally {
             stopCapture()
             decoder.shutdown()
