@@ -19,22 +19,17 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Generate Gradle Wrapper if missing
-        run: |
-          if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
-          fi
-          chmod +x gradlew
+        with:
+          gradle-version: "8.7"
 
       - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         with:
           name: ruslan-voice-control-debug
           path: app/build/outputs/apk/debug/app-debug.apk
