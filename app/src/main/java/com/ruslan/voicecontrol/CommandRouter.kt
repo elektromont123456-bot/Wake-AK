@@ -227,6 +227,14 @@ class CommandRouter(private val context: Context) {
     private fun findContactNumbers(spokenName: String): List<Pair<String, String>> {
         val results = mutableListOf<Pair<String, String>>()
         val wanted = normalize(spokenName)
+        val wantedVariants = when (wanted) {
+            "коля" -> setOf("коля", "николай")
+            "саша" -> setOf("саша", "александр", "александра")
+            "маша" -> setOf("маша", "мария")
+            "петя" -> setOf("петя", "петр")
+            "ваня" -> setOf("ваня", "иван")
+            else -> setOf(wanted)
+        }
         val projection = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
         context.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -243,9 +251,10 @@ class CommandRouter(private val context: Context) {
                 val normalizedContact = normalize(displayName)
                 val contactTokens = normalizedContact.split(" ").filter { it.isNotBlank() }
                 val wantedTokens = wanted.split(" ").filter { it.isNotBlank() }
-                val nameMatches = normalizedContact == wanted ||
-                    normalizedContact.contains(wanted) ||
-                    contactTokens.any { token -> token == wanted || token.startsWith(wanted) } ||
+                val nameMatches = wantedVariants.any { variant ->
+                    normalizedContact == variant || normalizedContact.contains(variant) ||
+                        contactTokens.any { token -> token == variant || token.startsWith(variant) }
+                } || normalizedContact.contains(wanted) ||
                     (wantedTokens.size > 1 && wantedTokens.all { token ->
                         contactTokens.any { it.startsWith(token) || token.startsWith(it) }
                     })
