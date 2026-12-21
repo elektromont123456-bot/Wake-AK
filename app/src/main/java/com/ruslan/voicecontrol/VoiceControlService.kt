@@ -28,6 +28,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
 
@@ -45,6 +48,7 @@ class VoiceControlService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val decoder = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(2), ThreadPoolExecutor.DiscardOldestPolicy())
     private lateinit var router: CommandRouter
     @Volatile private var running = false
     @Volatile private var recorder: AudioRecord? = null
@@ -115,6 +119,8 @@ class VoiceControlService : Service() {
             running = false
         } finally {
             stopCapture()
+            decoder.shutdown()
+            try { decoder.awaitTermination(20, TimeUnit.SECONDS) } catch (_: Exception) { decoder.shutdownNow() }
             try { vad?.release() } catch (_: Exception) {}
             vad = null
             try { recognizer?.release() } catch (_: Exception) {}
@@ -157,7 +163,9 @@ class VoiceControlService : Service() {
             detector.acceptWaveform(floats)
             while (!detector.empty()) {
                 val samples = detector.front().samples
-                if (samples.isNotEmpty() && running) decodeSegment(samples)
+                if (samples.isNotEmpty() && running) {
+                    try { decoder.execute { decodeSegment(samples.copyOf()) } } catch (_: Exception) {}
+                }
                 detector.pop()
             }
         }
@@ -257,6 +265,7 @@ class VoiceControlService : Service() {
         running = false
         stopCapture()
         worker.shutdownNow()
+        decoder.shutdown()
         super.onDestroy()
     }
 
