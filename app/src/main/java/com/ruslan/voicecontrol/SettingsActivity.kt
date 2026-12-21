@@ -138,12 +138,12 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun addLearningControls(parent: LinearLayout) {
         parent.addView(TextView(this).apply {
-            text = "Обучение кнопок в приложениях"
+            text = "Запись кнопок сайтов, приложений и MP3-плееров"
             textSize = 20f
             setPadding(0, 24, 0, 8)
         })
         parent.addView(TextView(this).apply {
-            text = "1. Выбери приложение. 2. Нажми «Начать обучение». 3. Перейди в выбранное приложение и нажми нужную кнопку один раз. 4. Вернись сюда, введи голосовую команду и сохрани действие."
+            text = "1. Выбери браузер, сайт через браузер или MP3-плеер. 2. Нажми «Начать обучение». 3. В открывшемся приложении нажми нужную кнопку один раз. 4. Вернись в Wake-AK, введи голосовую команду и сохрани. Будут записаны доступные ID, подпись, описание и координаты элемента."
             textSize = 14f
             setPadding(0, 0, 0, 10)
         })
@@ -174,7 +174,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             override fun onNothingSelected(parentView: android.widget.AdapterView<*>?) {}
         }
-        parent.addView(TextView(this).apply { text = "Для какого приложения записываем кнопку?"; textSize = 15f })
+        parent.addView(TextView(this).apply { text = "В каком приложении или браузере записывать нажатия?"; textSize = 15f })
         parent.addView(targetSpinner)
         val phrase = android.widget.EditText(this).apply {
             hint = "Голосовая команда, например: Следующее видео"
@@ -182,7 +182,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         parent.addView(phrase)
         parent.addView(Button(this).apply {
-            text = "Начать обучение — затем нажми кнопку в приложении"
+            text = "Сканировать нажатие — открой сайт или плеер и нажми кнопку"
             setOnClickListener {
                 if (learningPackages.isEmpty()) { Toast.makeText(this@SettingsActivity, "Не найдено приложений для обучения.", Toast.LENGTH_LONG).show(); return@setOnClickListener }
                 val selectedPackage = learningPackages.getOrNull(targetSpinner.selectedItemPosition) ?: return@setOnClickListener
