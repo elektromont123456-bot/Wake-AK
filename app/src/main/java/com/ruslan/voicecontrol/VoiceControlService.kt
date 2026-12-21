@@ -44,6 +44,7 @@ class VoiceControlService : Service() {
         private const val WINDOW = 512
         private const val MODEL_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2"
         private const val VAD_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+        private const val SPEAKER_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -55,6 +56,8 @@ class VoiceControlService : Service() {
     private var started = false
     private var recognizer: OfflineRecognizer? = null
     private var vad: Vad? = null
+    private var speakerExtractor: SpeakerEmbeddingExtractor? = null
+    @Volatile private var speakerProfile: FloatArray? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
     private var lastText = ""
@@ -131,6 +134,7 @@ class VoiceControlService : Service() {
                 provider = "cpu"
             }
             vad = Vad(config = vadConfig)
+            initSpeakerVerification()
             captureLoop()
         } catch (e: Exception) {
             publish("Ошибка голосового движка: ${e.message ?: "не удалось запустить"}. Проверь интернет и перезапусти управление.")
@@ -144,6 +148,9 @@ class VoiceControlService : Service() {
             vad = null
             try { recognizer?.release() } catch (_: Exception) {}
             recognizer = null
+            try { speakerExtractor?.release() } catch (_: Exception) {}
+            speakerExtractor = null
+            speakerProfile = null
         }
     }
 
@@ -191,6 +198,20 @@ class VoiceControlService : Service() {
     }
 
     private fun decodeSegment(samples: FloatArray) {
+        val profile = speakerProfile
+        if (profile != null) {
+            val verifier = speakerExtractor ?: return
+            // Very short utterances do not contain enough speaker information; fail closed.
+            if (samples.size < RATE * 2) return
+            val speakerStream = verifier.createStream()
+            val accepted = try {
+                speakerStream.acceptWaveform(samples, sampleRate = RATE)
+                speakerStream.inputFinished()
+                if (!verifier.isReady(speakerStream)) false
+                else cosineSimilarity(verifier.compute(speakerStream), profile) >= 0.52f
+            } finally { speakerStream.release() }
+            if (!accepted) return
+        }
         val engine = recognizer ?: return
         val stream = engine.createStream()
         try {
@@ -210,6 +231,45 @@ class VoiceControlService : Service() {
         } finally {
             stream.release()
         }
+    }
+
+    private fun initSpeakerVerification() {
+        val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+        if (!prefs.getBoolean("speaker_verification_enabled", false)) return
+        val raw = prefs.getString("speaker_embedding", null)
+            ?: throw IllegalStateException("Включена проверка голоса, но профиль не найден. Запиши голос заново в настройках.")
+        val json = org.json.JSONArray(raw)
+        if (json.length() < 32) throw IllegalStateException("Голосовой профиль повреждён. Запиши голос заново.")
+        val profile = FloatArray(json.length()) { json.getDouble(it).toFloat() }
+        val modelFile = File(filesDir, "speaker-eres2net.onnx")
+        if (!modelFile.exists() || modelFile.length() < 1_000_000L) {
+            publish("Загружаю локальную модель проверки говорящего…")
+            download(SPEAKER_URL, modelFile)
+        }
+        val extractor = SpeakerEmbeddingExtractor(config = SpeakerEmbeddingExtractorConfig(
+            model = modelFile.absolutePath, numThreads = 2, debug = false, provider = "cpu"
+        ))
+        if (extractor.dim() != profile.size) {
+            extractor.release()
+            throw IllegalStateException("Размер голосового профиля не совпадает с моделью. Запиши голос заново.")
+        }
+        speakerExtractor = extractor
+        speakerProfile = profile
+        publish("Проверка твоего голоса включена. Короткие фразы могут требовать повторения.")
+    }
+
+    private fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
+        if (a.size != b.size || a.isEmpty()) return -1f
+        var dot = 0.0
+        var aa = 0.0
+        var bb = 0.0
+        for (i in a.indices) {
+            dot += a[i] * b[i]
+            aa += a[i] * a[i]
+            bb += b[i] * b[i]
+        }
+        if (aa <= 0.0 || bb <= 0.0) return -1f
+        return (dot / kotlin.math.sqrt(aa * bb)).toFloat()
     }
 
     private fun modelReady(dir: File): Boolean =
