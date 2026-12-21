@@ -31,6 +31,7 @@
     </queries>
 
     <application
+        android:resizeableActivity="true"
         android:allowBackup="true"
         android:label="Руслан Голос"
         android:supportsRtl="true"
@@ -44,6 +45,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity android:name=".LearningPanelActivity" android:exported="false" android:resizeableActivity="true" />
 
         <activity
             android:name=".AppVoiceLearningActivity"
