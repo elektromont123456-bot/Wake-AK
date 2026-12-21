@@ -95,24 +95,41 @@ class VoiceControlService : Service() {
                 if (!vadFile.exists() || vadFile.length() < 100_000L) download(VAD_URL, vadFile)
             }
             val lang = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("recognition_language", "ru") ?: "ru"
-            val whisper = OfflineWhisperModelConfig.Builder()
-                .setEncoder(File(dir, "base-encoder.int8.onnx").absolutePath)
-                .setDecoder(File(dir, "base-decoder.int8.onnx").absolutePath)
-                .setLanguage(if (lang == "uk") "uk" else "ru")
-                .setTask("transcribe").build()
-            val model = OfflineModelConfig.Builder().setWhisper(whisper)
-                .setTokens(File(dir, "base-tokens.txt").absolutePath)
-                .setNumThreads(max(2, min(4, Runtime.getRuntime().availableProcessors())))
-                .setDebug(false).setProvider("cpu").build()
-            recognizer = OfflineRecognizer(OfflineRecognizerConfig.Builder()
-                .setOfflineModelConfig(model).setDecodingMethod("greedy_search").build())
+            val whisper = OfflineWhisperModelConfig().apply {
+                encoder = File(dir, "base-encoder.int8.onnx").absolutePath
+                decoder = File(dir, "base-decoder.int8.onnx").absolutePath
+                language = if (lang == "uk") "uk" else "ru"
+                task = "transcribe"
+            }
+            val model = OfflineModelConfig().apply {
+                this.whisper = whisper
+                tokens = File(dir, "base-tokens.txt").absolutePath
+                numThreads = max(2, min(4, Runtime.getRuntime().availableProcessors()))
+                debug = false
+                provider = "cpu"
+            }
+            val recognizerConfig = OfflineRecognizerConfig().apply {
+                modelConfig = model
+                decodingMethod = "greedy_search"
+            }
+            recognizer = OfflineRecognizer(recognizerConfig)
 
-            val silero = SileroVadModelConfig.Builder().setModel(vadFile.absolutePath)
-                .setThreshold(0.58f).setMinSilenceDuration(0.45f)
-                .setMinSpeechDuration(0.30f).setWindowSize(WINDOW)
-                .setMaxSpeechDuration(7.0f).build()
-            vad = Vad(VadModelConfig.Builder().setSileroVadModelConfig(silero)
-                .setSampleRate(RATE).setNumThreads(1).setDebug(false).setProvider("cpu").build())
+            val silero = SileroVadModelConfig().apply {
+                model = vadFile.absolutePath
+                threshold = 0.58f
+                minSilenceDuration = 0.45f
+                minSpeechDuration = 0.30f
+                windowSize = WINDOW
+                maxSpeechDuration = 7.0f
+            }
+            val vadConfig = VadModelConfig().apply {
+                sileroVadModelConfig = silero
+                sampleRate = RATE
+                numThreads = 1
+                debug = false
+                provider = "cpu"
+            }
+            vad = Vad(vadConfig)
             captureLoop()
         } catch (e: Exception) {
             publish("Ошибка голосового движка: ${e.message ?: "не удалось запустить"}. Проверь интернет и перезапусти управление.")
