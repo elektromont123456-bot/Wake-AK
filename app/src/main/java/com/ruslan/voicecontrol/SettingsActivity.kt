@@ -68,6 +68,34 @@ class SettingsActivity : AppCompatActivity() {
         addFeature(content, "Запуск выбранных приложений", "feature_apps", true)
 
         content.addView(TextView(this).apply {
+            text = "Язык голосового распознавания"
+            textSize = 19f
+            setPadding(0, 24, 0, 8)
+        })
+        val languageNames = listOf("Русский", "Українська")
+        val languageCodes = listOf("ru", "uk")
+        val languageSpinner = Spinner(this)
+        languageSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, languageNames)
+        val savedLanguage = prefs.getString("recognition_language", "ru") ?: "ru"
+        languageSpinner.setSelection(if (savedLanguage == "uk") 1 else 0)
+        languageSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parentView: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                val code = languageCodes.getOrElse(position) { "ru" }
+                if (prefs.getString("recognition_language", "ru") != code) {
+                    prefs.edit().putString("recognition_language", code).apply()
+                    Toast.makeText(this@SettingsActivity, "Язык изменён. Перезапусти голосовое управление.", Toast.LENGTH_LONG).show()
+                }
+            }
+            override fun onNothingSelected(parentView: android.widget.AdapterView<*>?) {}
+        }
+        content.addView(languageSpinner)
+        content.addView(TextView(this).apply {
+            text = "Первый запуск нового движка скачает модель Whisper Base (примерно 200 МБ) и VAD. После этого распознавание работает без интернета."
+            textSize = 13f
+            setPadding(0, 4, 0, 12)
+        })
+
+        content.addView(TextView(this).apply {
             text = "Управление YouTube"
             textSize = 20f
             setPadding(0, 24, 0, 8)
@@ -189,18 +217,14 @@ class SettingsActivity : AppCompatActivity() {
                 getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
                     .putString("learning_target_package", selectedPackage).putBoolean("learning_active", true).remove("pending_learning").apply()
                 status.text = "Открываю выбранное приложение. Нажми нужную кнопку — Wake-AK запишет её автоматически."
-                val launchIntent = packageManager.getLaunchIntentForPackage(selectedPackage)
-                if (launchIntent == null) {
-                    getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putBoolean("learning_active", false).apply()
-                    Toast.makeText(this@SettingsActivity, "Не удалось открыть выбранное приложение.", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
+                val panelIntent = Intent(this@SettingsActivity, LearningPanelActivity::class.java)
+                    .putExtra("target_package", selectedPackage)
+                    .putExtra("target_label", learningLabels.getOrNull(targetSpinner.selectedItemPosition) ?: "Приложение")
                 try {
-                    startActivity(launchIntent)
-                    Toast.makeText(this@SettingsActivity, "Нажми нужную кнопку в приложении. Плавающая метка Wake-AK появится сверху.", Toast.LENGTH_LONG).show()
+                    startActivity(panelIntent)
                 } catch (_: Exception) {
                     getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putBoolean("learning_active", false).apply()
-                    Toast.makeText(this@SettingsActivity, "Android не разрешил открыть выбранное приложение.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@SettingsActivity, "Не удалось открыть панель обучения.", Toast.LENGTH_LONG).show()
                 }
             }
         })
