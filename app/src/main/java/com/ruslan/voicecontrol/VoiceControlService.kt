@@ -201,8 +201,6 @@ class VoiceControlService : Service() {
         val profile = speakerProfile
         if (profile != null) {
             val verifier = speakerExtractor ?: return
-            // Very short utterances do not contain enough speaker information; fail closed.
-            if (samples.size < RATE * 2) return
             val speakerStream = verifier.createStream()
             val accepted = try {
                 speakerStream.acceptWaveform(samples, sampleRate = RATE)
