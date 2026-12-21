@@ -1,234 +1,257 @@
 package com.ruslan.voicecontrol
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
-import android.os.Bundle
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.os.Process
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.k2fsa.sherpa.onnx.*
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
 
-/**
- * Android's native speech recognizer.
- *
- * One recognizer instance is reused. Listening is restarted only after a
- * result/timeout, with guarded delayed retries to avoid ERROR_RECOGNIZER_BUSY.
- */
+/** Continuous microphone capture; sherpa-onnx/VAD processes speech without Android SpeechRecognizer restarts or audio-focus requests. */
 class VoiceControlService : Service() {
-
     companion object {
         const val CHANNEL_ID = "ruslan_voice_channel"
         const val ACTION_STATUS = "com.ruslan.voicecontrol.STATUS"
         const val EXTRA_STATUS = "status"
+        private const val RATE = 16000
+        private const val WINDOW = 512
+        private const val MODEL_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2"
+        private const val VAD_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
     }
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var recognizer: SpeechRecognizer? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
     private lateinit var router: CommandRouter
-
-    @Volatile private var isRunning = false
-    private var isListening = false
-    private var restartScheduled = false
-    private var hasAnnouncedListening = false
-    private var lastCommand = ""
-    private var lastCommandTime = 0L
-
-    private val restartRunnable = Runnable {
-        restartScheduled = false
-        startListening()
-    }
+    @Volatile private var running = false
+    @Volatile private var recorder: AudioRecord? = null
+    private var started = false
+    private var recognizer: OfflineRecognizer? = null
+    private var vad: Vad? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
+    private var lastText = ""
+    private var lastAt = 0L
 
     override fun onCreate() {
         super.onCreate()
         router = CommandRouter(this)
-        createNotificationChannel()
-        startForeground(101, buildNotification("Ожидаю голосовую команду"))
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!isRunning) {
-            isRunning = true
-            startListening()
-        }
-        return START_STICKY
-    }
-
-    private fun ensureRecognizer(): Boolean {
-        if (recognizer != null) return true
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            publishStatus("Не найден сервис распознавания речи. Проверь Google и русский языковой пакет.")
-            scheduleRestart(5000L)
-            return false
-        }
-        return try {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(listener)
-            }
-            true
-        } catch (_: Exception) {
-            publishStatus("Не удалось создать распознаватель речи.")
-            scheduleRestart(3000L)
-            false
-        }
-    }
-
-    private fun startListening() {
-        if (!isRunning || isListening || restartScheduled) return
-        if (!ensureRecognizer()) return
-
-        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-
-            // Longer end-of-speech window helps avoid cutting off longer phrases.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
-        }
-
-        try {
-            isListening = true
-            recognizer?.startListening(speechIntent)
-            if (!hasAnnouncedListening) {
-                hasAnnouncedListening = true
-                publishStatus("Ожидаю голосовую команду")
-            }
-        } catch (_: Exception) {
-            isListening = false
-            recreateRecognizer()
-            scheduleRestart(1500L)
-        }
-    }
-
-    private fun scheduleRestart(delayMs: Long) {
-        if (!isRunning || restartScheduled) return
-        restartScheduled = true
-        handler.postDelayed(restartRunnable, delayMs)
-    }
-
-    private fun recreateRecognizer() {
-        isListening = false
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (_: Exception) {
-        }
-        recognizer = null
-    }
-
-    private val listener = object : RecognitionListener {
-        override fun onResults(results: Bundle?) {
-            isListening = false
-            val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val text = alternatives
-                ?.firstOrNull()
-                ?.lowercase(Locale("ru", "RU"))
-                ?.replace(Regex("[^а-яёa-z0-9 ]"), " ")
-                ?.replace(Regex("\\s+"), " ")
-                ?.trim()
-                .orEmpty()
-
-            if (text.isNotBlank()) {
-                val now = System.currentTimeMillis()
-                if (text != lastCommand || now - lastCommandTime > 1800L) {
-                    lastCommand = text
-                    lastCommandTime = now
-                    val result = router.execute(text)
-                    publishStatus("Распознано: «$text». $result")
-                }
-            }
-            scheduleRestart(550L)
-        }
-
-        override fun onError(error: Int) {
-            isListening = false
-            when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> scheduleRestart(450L)
-
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleRestart(1400L)
-
-                SpeechRecognizer.ERROR_CLIENT -> {
-                    recreateRecognizer()
-                    scheduleRestart(1000L)
-                }
-
-                else -> {
-                    publishStatus(errorMessage(error))
-                    if (error == SpeechRecognizer.ERROR_AUDIO ||
-                        error == SpeechRecognizer.ERROR_SERVER) {
-                        recreateRecognizer()
-                    }
-                    scheduleRestart(1800L)
-                }
-            }
-        }
-
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
-        override fun onPartialResults(partialResults: Bundle?) {}
-        override fun onEvent(eventType: Int, params: Bundle?) {}
-    }
-
-    private fun errorMessage(error: Int): String = when (error) {
-        SpeechRecognizer.ERROR_AUDIO -> "Ошибка микрофона. Проверь разрешение и микрофон."
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон."
-        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет связи с сервисом распознавания речи."
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Распознаватель занят, продолжаю ожидание."
-        SpeechRecognizer.ERROR_SERVER -> "Временная ошибка сервиса распознавания."
-        else -> "Ошибка распознавания речи: $error"
-    }
-
-    private fun publishStatus(message: String) {
-        getSystemService(NotificationManager::class.java)
-            .notify(101, buildNotification(message))
-        sendBroadcast(Intent(ACTION_STATUS).putExtra(EXTRA_STATUS, message))
-    }
-
-    private fun createNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Голосовое управление телефоном",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
+        val channel = NotificationChannel(CHANNEL_ID, "Голосовое управление", NotificationManager.IMPORTANCE_LOW).apply {
             setSound(null, null)
             enableVibration(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        startForeground(101, notification("Подготовка локального движка…"))
     }
 
-    private fun buildNotification(text: String): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Голосовое управление")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .build()
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!started) {
+            started = true
+            running = true
+            worker.execute { runEngine() }
+        }
+        return START_STICKY
+    }
+
+    private fun runEngine() {
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                publish("Нет разрешения на микрофон.")
+                stopSelf()
+                return
+            }
+            val dir = File(filesDir, "sherpa_whisper_base")
+            val vadFile = File(filesDir, "silero_vad.onnx")
+            if (!modelReady(dir) || !vadFile.exists() || vadFile.length() < 100_000L) {
+                publish("Первый запуск: загружаю языковую модель Whisper Base (около 200 МБ). Нужен интернет.")
+                if (!modelReady(dir)) installModel(dir)
+                if (!vadFile.exists() || vadFile.length() < 100_000L) download(VAD_URL, vadFile)
+            }
+            val lang = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("recognition_language", "ru") ?: "ru"
+            val whisper = OfflineWhisperModelConfig.builder()
+                .setEncoder(File(dir, "base-encoder.int8.onnx").absolutePath)
+                .setDecoder(File(dir, "base-decoder.int8.onnx").absolutePath)
+                .setLanguage(if (lang == "uk") "uk" else "ru")
+                .setTask("transcribe").build()
+            val model = OfflineModelConfig.builder().setWhisper(whisper)
+                .setTokens(File(dir, "base-tokens.txt").absolutePath)
+                .setNumThreads(max(2, min(4, Runtime.getRuntime().availableProcessors())))
+                .setDebug(false).setProvider("cpu").build()
+            recognizer = OfflineRecognizer(OfflineRecognizerConfig.builder()
+                .setOfflineModelConfig(model).setDecodingMethod("greedy_search").build())
+
+            val silero = SileroVadModelConfig.builder().setModel(vadFile.absolutePath)
+                .setThreshold(0.58f).setMinSilenceDuration(0.45f)
+                .setMinSpeechDuration(0.30f).setWindowSize(WINDOW)
+                .setMaxSpeechDuration(7.0f).build()
+            vad = Vad(VadModelConfig.builder().setSileroVadModelConfig(silero)
+                .setSampleRate(RATE).setNumThreads(1).setDebug(false).setProvider("cpu").build())
+            captureLoop()
+        } catch (e: Exception) {
+            publish("Ошибка голосового движка: ${e.message ?: "не удалось запустить"}. Проверь интернет и перезапусти управление.")
+            running = false
+        } finally {
+            stopCapture()
+            try { vad?.release() } catch (_: Exception) {}
+            vad = null
+            try { recognizer?.release() } catch (_: Exception) {}
+            recognizer = null
+        }
+    }
+
+    private fun captureLoop() {
+        val minBytes = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minBytes <= 0) throw IllegalStateException("Микрофон не поддерживает 16 кГц")
+        val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(minBytes * 2, WINDOW * 16))
+        if (input.state != AudioRecord.STATE_INITIALIZED) {
+            input.release()
+            throw IllegalStateException("Не удалось открыть микрофон")
+        }
+        recorder = input
+        try { if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
+        try { if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
+
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        input.startRecording()
+        publish("Wake-AK слушает. Движок работает без перезапуска и не запрашивает аудиофокус.")
+        val pcm = ShortArray(WINDOW)
+        val floats = FloatArray(WINDOW)
+        while (running) {
+            val n = input.read(pcm, 0, WINDOW, AudioRecord.READ_BLOCKING)
+            if (n < 0) {
+                if (running) throw IllegalStateException("Ошибка чтения микрофона: $n")
+                break
+            }
+            if (n == 0) continue
+            for (i in 0 until n) floats[i] = pcm[i] / 32768.0f
+            val detector = vad ?: break
+            detector.acceptWaveform(if (n == WINDOW) floats else floats.copyOf(n))
+            while (!detector.empty()) {
+                val samples = detector.front().samples
+                if (samples.isNotEmpty() && running) decodeSegment(samples)
+                detector.pop()
+            }
+        }
+    }
+
+    private fun decodeSegment(samples: FloatArray) {
+        val engine = recognizer ?: return
+        val stream = engine.createStream()
+        try {
+            stream.acceptWaveform(samples, RATE)
+            engine.decode(stream)
+            val text = engine.getResult(stream).text.lowercase(Locale.ROOT)
+                .replace(Regex("[^а-яёіїєґa-z0-9 ]"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            if (text.isBlank()) return
+            val now = System.currentTimeMillis()
+            if (text == lastText && now - lastAt < 2200L) return
+            lastText = text
+            lastAt = now
+            main.post {
+                if (running) publish("Распознано: «$text». ${router.execute(text)}")
+            }
+        } finally {
+            stream.release()
+        }
+    }
+
+    private fun modelReady(dir: File): Boolean =
+        File(dir, "base-encoder.int8.onnx").let { it.exists() && it.length() > 1_000_000L } &&
+        File(dir, "base-decoder.int8.onnx").let { it.exists() && it.length() > 1_000_000L } &&
+        File(dir, "base-tokens.txt").let { it.exists() && it.length() > 10_000L }
+
+    private fun installModel(dir: File) {
+        dir.deleteRecursively()
+        if (!dir.mkdirs() && !dir.exists()) throw IllegalStateException("Не удалось создать папку модели")
+        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000; readTimeout = 60000; instanceFollowRedirects = true
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode !in 200..299) throw IllegalStateException("Ошибка загрузки модели: HTTP ${connection.responseCode}")
+            TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(connection.inputStream))).use { tar ->
+                val needed = setOf("base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt")
+                var entry = tar.nextTarEntry
+                while (entry != null) {
+                    if (entry.isFile) {
+                        val name = entry.name.substringAfterLast('/')
+                        if (name in needed) FileOutputStream(File(dir, name)).use { tar.copyTo(it) }
+                    }
+                    entry = tar.nextTarEntry
+                }
+            }
+        } finally { connection.disconnect() }
+        if (!modelReady(dir)) {
+            dir.deleteRecursively()
+            throw IllegalStateException("Модель загрузилась не полностью. Повтори запуск при стабильном интернете.")
+        }
+    }
+
+    private fun download(url: String, destination: File) {
+        val part = File(destination.parentFile, destination.name + ".part")
+        part.delete()
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000; readTimeout = 60000; instanceFollowRedirects = true
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode !in 200..299) throw IllegalStateException("Не удалось загрузить файл VAD")
+            connection.inputStream.use { input -> FileOutputStream(part).use { input.copyTo(it) } }
+            if (part.length() < 100_000L || !part.renameTo(destination)) throw IllegalStateException("Файл VAD загружен не полностью")
+        } finally { connection.disconnect(); part.delete() }
+    }
+
+    private fun stopCapture() {
+        try { recorder?.stop() } catch (_: Exception) {}
+        try { recorder?.release() } catch (_: Exception) {}
+        recorder = null
+        try { aec?.release() } catch (_: Exception) {}
+        aec = null
+        try { ns?.release() } catch (_: Exception) {}
+        ns = null
+    }
+
+    private fun notification(message: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID).setContentTitle("Wake-AK — голосовое управление")
+            .setContentText(message).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).build()
+
+    private fun publish(message: String) {
+        main.post {
+            getSystemService(NotificationManager::class.java).notify(101, notification(message))
+            sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS, message))
+        }
     }
 
     override fun onDestroy() {
-        isRunning = false
-        isListening = false
-        restartScheduled = false
-        handler.removeCallbacksAndMessages(null)
-        recreateRecognizer()
+        running = false
+        stopCapture()
+        worker.shutdownNow()
         super.onDestroy()
     }
 
