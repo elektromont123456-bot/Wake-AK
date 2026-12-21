@@ -107,12 +107,13 @@ class VoiceControlService : Service() {
                 numThreads = max(2, min(4, Runtime.getRuntime().availableProcessors()))
                 debug = false
                 provider = "cpu"
+                modelType = "whisper"
             }
             val recognizerConfig = OfflineRecognizerConfig().apply {
                 modelConfig = model
                 decodingMethod = "greedy_search"
             }
-            recognizer = OfflineRecognizer(recognizerConfig)
+            recognizer = OfflineRecognizer(config = recognizerConfig)
 
             val silero = SileroVadModelConfig().apply {
                 model = vadFile.absolutePath
@@ -129,7 +130,7 @@ class VoiceControlService : Service() {
                 debug = false
                 provider = "cpu"
             }
-            vad = Vad(vadConfig)
+            vad = Vad(config = vadConfig)
             captureLoop()
         } catch (e: Exception) {
             publish("Ошибка голосового движка: ${e.message ?: "не удалось запустить"}. Проверь интернет и перезапусти управление.")
