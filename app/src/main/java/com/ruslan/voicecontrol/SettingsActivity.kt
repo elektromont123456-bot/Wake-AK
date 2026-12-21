@@ -96,6 +96,21 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         content.addView(TextView(this).apply {
+            text = "Распознавание только моего голоса"
+            textSize = 19f
+            setPadding(0, 24, 0, 8)
+        })
+        content.addView(TextView(this).apply {
+            text = if (!prefs.getString("speaker_embedding", null).isNullOrBlank()) "Голосовой профиль записан. Перед выполнением команд программа будет проверять говорящего." else "Голосовой профиль ещё не записан. Пока профиль не создан, команды доступны без проверки говорящего."
+            textSize = 14f
+            setPadding(0, 0, 0, 8)
+        })
+        content.addView(Button(this).apply {
+            text = "Записать / обновить мой голос"
+            setOnClickListener { startActivity(Intent(this@SettingsActivity, VoiceProfileActivity::class.java)) }
+        })
+
+        content.addView(TextView(this).apply {
             text = "Управление YouTube"
             textSize = 20f
             setPadding(0, 24, 0, 8)
