@@ -83,7 +83,7 @@ class LearningPanelActivity : AppCompatActivity() {
             return
         }
         try {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
             startActivity(launch)
             targetLaunched = true
             status.text = "Нажми кнопку в открытом приложении. Wake-AK запишет её автоматически. Затем введи фразу и сохрани."
