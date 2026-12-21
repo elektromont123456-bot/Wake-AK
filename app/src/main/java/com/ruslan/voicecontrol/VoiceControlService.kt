@@ -141,15 +141,20 @@ class VoiceControlService : Service() {
         val pcm = ShortArray(WINDOW)
         val floats = FloatArray(WINDOW)
         while (running) {
-            val n = input.read(pcm, 0, WINDOW, AudioRecord.READ_BLOCKING)
-            if (n < 0) {
-                if (running) throw IllegalStateException("Ошибка чтения микрофона: $n")
-                break
+            var filled = 0
+            while (filled < WINDOW && running) {
+                val n = input.read(pcm, filled, WINDOW - filled, AudioRecord.READ_BLOCKING)
+                if (n < 0) {
+                    if (running) throw IllegalStateException("Ошибка чтения микрофона: $n")
+                    break
+                }
+                if (n > 0) filled += n
             }
-            if (n == 0) continue
-            for (i in 0 until n) floats[i] = pcm[i] / 32768.0f
+            if (!running) break
+            if (filled != WINDOW) continue
+            for (i in 0 until WINDOW) floats[i] = pcm[i] / 32768.0f
             val detector = vad ?: break
-            detector.acceptWaveform(if (n == WINDOW) floats else floats.copyOf(n))
+            detector.acceptWaveform(floats)
             while (!detector.empty()) {
                 val samples = detector.front().samples
                 if (samples.isNotEmpty() && running) decodeSegment(samples)
