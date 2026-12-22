@@ -8,6 +8,9 @@ object PersonalCommandEngine {
     private const val HOP = 160
     private const val BANDS = 20
     private const val COEFFS = 13
+    private val window = DoubleArray(FRAME) { n -> 0.54 - 0.46 * cos(2.0 * PI * n / (FRAME - 1)) }
+    private val cosTable = Array(FRAME / 2 + 1) { k -> DoubleArray(FRAME) { n -> cos(2.0 * PI * k * n / FRAME) } }
+    private val sinTable = Array(FRAME / 2 + 1) { k -> DoubleArray(FRAME) { n -> sin(2.0 * PI * k * n / FRAME) } }
 
     fun extract(samples: FloatArray): List<FloatArray> {
         if (samples.size < FRAME) return emptyList()
@@ -21,10 +24,8 @@ object PersonalCommandEngine {
                 for (k in spectrum.indices) {
                     var re = 0.0; var im = 0.0
                     for (n in 0 until FRAME) {
-                        val w = 0.54 - 0.46 * cos(2.0 * PI * n / (FRAME - 1))
-                        val v = samples[start + n] * w
-                        val a = 2.0 * PI * k * n / FRAME
-                        re += v * cos(a); im -= v * sin(a)
+                        val v = samples[start + n] * window[n]
+                        re += v * cosTable[k][n]; im -= v * sinTable[k][n]
                     }
                     spectrum[k] = re * re + im * im
                 }
