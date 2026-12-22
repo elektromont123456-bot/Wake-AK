@@ -32,6 +32,7 @@ class VoiceControlService : Service() {
         const val CHANNEL_ID = "ruslan_voice_channel"
         const val ACTION_STATUS = "com.ruslan.voicecontrol.STATUS"
         const val EXTRA_STATUS = "status"
+        @Volatile var active = false
         private const val RATE = 16000
         private const val FRAME = 320
         private const val SPEAKER_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
@@ -60,7 +61,7 @@ class VoiceControlService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!started) { started = true; running = true; worker.execute { runEngine() } }
+        if (!started) { started = true; running = true; active = true; worker.execute { runEngine() } }
         return START_STICKY
     }
 
@@ -211,6 +212,6 @@ class VoiceControlService : Service() {
             sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS, message))
         }
     }
-    override fun onDestroy() { running = false; stopCapture(); worker.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { running = false; active = false; stopCapture(); worker.shutdownNow(); super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
 }
