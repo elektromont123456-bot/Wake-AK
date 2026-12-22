@@ -37,7 +37,7 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
             text = "Введи фразу, которую будешь произносить, например «следующее видео». Нажми запись и произнеси её один раз обычным голосом. Можно добавить несколько вариантов произношения одной команды. Сохраняются только признаки речи, не сама аудиозапись."
             textSize = 14f; setPadding(0, 10, 0, 12)
         })
-        phrase = EditText(this).apply { hint = "Текст команды"; singleLine = true }
+        phrase = EditText(this).apply { hint = "Текст команды"; isSingleLine = true }
         root.addView(phrase)
         record = Button(this).apply {
             text = "Записать образец (3 секунды)"
@@ -128,19 +128,19 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         val arr = try { JSONArray(prefs.getString("personal_voice_commands", "[]")) } catch (_: Exception) { JSONArray() }
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val text = item.optString("phrase")
+            val phraseText = item.optString("phrase")
             val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(4, 10, 4, 10) }
-            row.addView(TextView(this).apply { text = "$text — ${item.optJSONArray("variants")?.length() ?: 0} образцов"; textSize = 16f })
+            row.addView(TextView(this).apply { text = "$phraseText — ${item.optJSONArray("variants")?.length() ?: 0} образцов"; textSize = 16f })
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             buttons.addView(Button(this@VoiceCommandTrainingActivity).apply {
                 text = "Перезаписать / добавить"
-                setOnClickListener { phrase.setText(text); status.text = "Запиши новый вариант. Существующие образцы останутся." }
+                setOnClickListener { phrase.setText(phraseText); status.text = "Запиши новый вариант. Существующие образцы останутся." }
             }, LinearLayout.LayoutParams(0, -2, 1f))
             buttons.addView(Button(this@VoiceCommandTrainingActivity).apply {
                 text = "Удалить"
                 setOnClickListener {
                     AlertDialog.Builder(this@VoiceCommandTrainingActivity).setTitle("Удалить команду?")
-                        .setMessage("Фраза «$text» перестанет распознаваться.")
+                        .setMessage("Фраза «$phraseText» перестанет распознаваться.")
                         .setNegativeButton("Отмена", null).setPositiveButton("Удалить") { _, _ ->
                             val next = JSONArray()
                             for (j in 0 until arr.length()) if (j != i) next.put(arr.getJSONObject(j))
