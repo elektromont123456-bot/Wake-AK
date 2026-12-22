@@ -44,7 +44,7 @@ object PersonalCommandEngine {
                     cep[c - 1] = v.toFloat()
                 }
                 val norm = sqrt(cep.sumOf { it.toDouble() * it })
-                if (norm > 1e-8) for (i in cep.indices) cep[i] = (cep[i] / norm).coerceIn(-1f, 1f)
+                if (norm > 1e-8) for (i in cep.indices) cep[i] = (cep[i] / norm).toFloat().coerceIn(-1f, 1f)
                 result.add(cep)
             }
             start += HOP
