@@ -214,6 +214,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
         addButton("Команды") {
             try { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
         }
+        addButton("Кнопки") { scanCurrentScreenButtons() }
         addButton("Обуч.") {
             val target = prefs.getString("learning_target_package", null)
             if (target.isNullOrBlank()) {
@@ -273,6 +274,97 @@ class AppLearningAccessibilityService : AccessibilityService() {
             floatingParams = params
         } catch (_: Exception) {}
     }
+
+    private data class ScreenButton(
+        val label: String,
+        val data: JSONObject
+    )
+
+    private fun scanCurrentScreenButtons() {
+        val root = rootInActiveWindow
+        if (root == null) {
+            Toast.makeText(this, "Не удалось прочитать текущий экран. Открой приложение и повтори сканирование.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val found = ArrayList<ScreenButton>()
+        try {
+            collectScreenButtons(root, found, 0)
+        } finally {
+            root.recycle()
+        }
+        if (found.isEmpty()) {
+            Toast.makeText(this, "На этом экране доступные кнопки не найдены. Некоторые сайты и приложения скрывают элементы от Android.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = found.mapIndexed { index, item -> "${index + 1}. ${item.label}" }.toTypedArray()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Кнопки текущего экрана (${found.size})")
+            .setMessage("Выбери элемент, которому хочешь назначить голосовую команду. Если подпись пустая, будет показан тип элемента и его номер.")
+            .setItems(labels) { _, which ->
+                val selected = found.getOrNull(which) ?: return@setItems
+                val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+                prefs.edit()
+                    .putString("pending_learning", selected.data.toString())
+                    .putBoolean("learning_active", false)
+                    .putBoolean("learning_panel_open", true)
+                    .apply()
+                if (learningBadge == null) showLearningBadge()
+                updateLearningBadgeStatus("Выбрана кнопка «${selected.label}». Нажми «Сохранить» и назови команду.")
+                Toast.makeText(this, "Выбрано: ${selected.label}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .create()
+        try { dialog.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) } catch (_: Exception) {}
+        dialog.show()
+    }
+
+    private fun collectScreenButtons(
+        node: android.view.accessibility.AccessibilityNodeInfo,
+        output: MutableList<ScreenButton>,
+        depth: Int
+    ) {
+        if (depth > 35 || output.size >= 70) return
+        if (node.isVisibleToUser && (node.isClickable || node.isLongClickable || node.isCheckable)) {
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            if (!bounds.isEmpty) {
+                val label = listOf(
+                    node.text?.toString(),
+                    node.contentDescription?.toString(),
+                    node.hintText?.toString(),
+                    node.viewIdResourceName?.substringAfterLast('/')
+                ).firstOrNull { !it.isNullOrBlank() }
+                    ?: node.className?.toString()?.substringAfterLast('.')?.ifBlank { "Элемент" }
+                    ?: "Элемент"
+                val data = JSONObject().apply {
+                    put("package", node.packageName?.toString() ?: "")
+                    put("viewId", node.viewIdResourceName ?: "")
+                    put("text", node.text?.toString() ?: "")
+                    put("description", node.contentDescription?.toString() ?: "")
+                    put("className", node.className?.toString() ?: "")
+                    put("clickableViewId", node.viewIdResourceName ?: "")
+                    put("clickableText", node.text?.toString() ?: "")
+                    put("clickableDescription", node.contentDescription?.toString() ?: "")
+                    put("clickableClass", node.className?.toString() ?: "")
+                    put("label", label)
+                    put("centerX", bounds.centerX())
+                    put("centerY", bounds.centerY())
+                    put("bounds", JSONObject().apply {
+                        put("left", bounds.left); put("top", bounds.top)
+                        put("right", bounds.right); put("bottom", bounds.bottom)
+                    })
+                }
+                output.add(ScreenButton(label, data))
+            }
+        }
+        for (i in 0 until node.childCount) {
+            if (output.size >= 70) break
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            try { collectScreenButtons(child, output, depth + 1) }
+            finally { child.recycle() }
+        }
+    }
+
 
     private fun changePanelWidth(delta: Int) {
         panelWidth = (panelWidth + delta).coerceIn(170, 330)
