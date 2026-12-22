@@ -204,8 +204,9 @@ class AppLearningAccessibilityService : AccessibilityService() {
         }
         root.addView(floatingPanelStatus)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun addButton(label: String, action: () -> Unit) {
-            row.addView(Button(this).apply {
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addButton(targetRow: LinearLayout, label: String, action: () -> Unit) {
+            targetRow.addView(Button(this).apply {
                 text = label
                 textSize = 10f
                 minWidth = 0
@@ -213,10 +214,11 @@ class AppLearningAccessibilityService : AccessibilityService() {
                 setOnClickListener { action() }
             }, LinearLayout.LayoutParams(0, 44, 1f))
         }
-        addButton("Команды") {
+        addButton(row, "Команды") {
             try { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
         }
-        addButton("Скан.") {
+        addButton(row, "Кнопки") { scanCurrentScreenButtons() }
+        addButton(row, "Скан.") {
             val target = prefs.getString("learning_target_package", null)
             if (target.isNullOrBlank()) {
                 Toast.makeText(this, "Сначала выбери приложение в настройках обучения.", Toast.LENGTH_LONG).show()
@@ -228,8 +230,8 @@ class AppLearningAccessibilityService : AccessibilityService() {
                 updatePanelStatus("Сканирование включено. Нажми нужную кнопку в выбранном приложении.")
             }
         }
-        addButton("Сохранить") { promptAndSaveLearnedAction() }
-        addButton("Голос") {
+        addButton(row, "Сохранить") { promptAndSaveLearnedAction() }
+        addButton(row2, "Голос") {
             val running = prefs.getBoolean("voice_service_running", false)
             if (running) {
                 stopService(Intent(this, VoiceControlService::class.java))
@@ -241,9 +243,10 @@ class AppLearningAccessibilityService : AccessibilityService() {
                 } catch (_: Exception) {}
             }
         }
-        addButton("−") { changePanelWidth(-20) }
-        addButton("+") { changePanelWidth(20) }
+        addButton(row2, "−") { changePanelWidth(-20) }
+        addButton(row2, "+") { changePanelWidth(20) }
         root.addView(row)
+        root.addView(row2)
         val fold = TextView(this).apply {
             text = "Свернуть / развернуть"
             gravity = Gravity.CENTER
