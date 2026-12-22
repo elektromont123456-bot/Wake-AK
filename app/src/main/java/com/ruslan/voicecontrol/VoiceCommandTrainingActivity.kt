@@ -24,6 +24,7 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
     private lateinit var record: Button
     private var pendingFeatures: String? = null
     @Volatile private var recording = false
+    private var restartListener = false
     private val requestMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) recordSample() else status.text = "Нужно разрешение на микрофон."
     }
@@ -56,16 +57,21 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         scroll.addView(list); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(Button(this).apply { text = "Готово"; setOnClickListener { finish() } })
         setContentView(root)
+        if (VoiceControlService.active) {
+            restartListener = true
+            stopService(android.content.Intent(this, VoiceControlService::class.java))
+        }
         refresh()
     }
 
     private fun recordSample() {
         if (recording) return
         record.isEnabled = false; pendingFeatures = null
-        status.text = "Запись 3 секунды… произнеси фразу сейчас."
+        status.text = "Подготавливаю микрофон…"
         thread(name = "command-enrollment") {
             var audio: AudioRecord? = null
             try {
+                Thread.sleep(500)
                 val rate = 16000
                 val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (min <= 0) throw IllegalStateException("Микрофон не поддерживает нужный режим.")
@@ -147,5 +153,11 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         if (arr.length() == 0) list.addView(TextView(this).apply { text = "Команд ещё нет." })
     }
 
-    override fun onDestroy() { recording = false; super.onDestroy() }
+    override fun onDestroy() {
+        recording = false
+        if (restartListener) {
+            try { androidx.core.content.ContextCompat.startForegroundService(this, android.content.Intent(this, VoiceControlService::class.java)) } catch (_: Exception) {}
+        }
+        super.onDestroy()
+    }
 }
