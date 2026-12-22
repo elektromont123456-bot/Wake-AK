@@ -134,7 +134,7 @@ class VoiceProfileActivity : AppCompatActivity() {
                             .remove("speaker_embedding").putBoolean("speaker_verification_enabled", false).apply()
                         pendingEmbedding = null
                         saveButton.visibility = View.GONE
-                        status.text = "Сохранённый голосовой пароль удалён."
+                        status.text = "Сохранённый голосовой пароль удалён. Перезапусти голосовое управление."
                     }.show()
             }
         })
@@ -267,8 +267,8 @@ class VoiceProfileActivity : AppCompatActivity() {
                     .putBoolean("speaker_verification_enabled", true)
                     .apply()
                 pendingEmbedding = null
-                status.text = "Голосовой пароль сохранён и включён. Теперь Wake-AK будет проверять говорящего."
-                Toast.makeText(this, "Голосовой пароль сохранён.", Toast.LENGTH_LONG).show()
+                status.text = "Голосовой пароль сохранён. Перезапусти голосовое управление, чтобы проверка начала работать."
+                Toast.makeText(this, "Голосовой пароль сохранён. Перезапусти голосовое управление.", Toast.LENGTH_LONG).show()
                 saveButton.visibility = View.GONE
             }.show()
     }
