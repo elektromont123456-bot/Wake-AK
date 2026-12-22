@@ -38,8 +38,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
         }
     }
 
-    private var learningBadge: LinearLayout? = null
-    private var learningBadgeStatus: TextView? = null
+    private var floatingPanelStatus: TextView? = null
     private var windowManager: WindowManager? = null
     private var floatingPanel: LinearLayout? = null
     private var floatingParams: WindowManager.LayoutParams? = null
@@ -58,13 +57,10 @@ class AppLearningAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
         if (!prefs.getBoolean("learning_active", false)) {
             if (prefs.getBoolean("learning_panel_open", false)) {
-                if (learningBadge == null) showLearningBadge()
-                updateLearningBadgeStatus(
-                    if (!prefs.getString("pending_learning", null).isNullOrBlank()) "Кнопка записана. Сохрани голосовую команду."
-                    else "Панель обучения готова. Нажми «Сканировать» для следующей кнопки."
+                updatePanelStatus(
+                    if (!prefs.getString("pending_learning", null).isNullOrBlank()) "Кнопка записана. Нажми «Сохранить» и введи голосовую команду."
+                    else "Обучение готово. Нажми «Сканировать» и выбери кнопку."
                 )
-            } else {
-                removeLearningBadge()
             }
             return
         }
@@ -75,7 +71,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
         // Show a small accessibility overlay when the selected app comes to foreground.
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             eventPackage == expectedPackage) {
-            showLearningBadge()
+            updatePanelStatus("Выбрано приложение. Нажми «Сканировать», затем нужную кнопку.")
             return
         }
 
@@ -152,8 +148,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
                 Toast.makeText(this, "Кнопка записана в Wake-AK.", Toast.LENGTH_LONG).show()
             }
-            if (learningBadge == null) showLearningBadge()
-            updateLearningBadgeStatus("Кнопка «$label» записана. Нажми «Сохранить» и назови голосовую команду.")
+            updatePanelStatus("Кнопка «$label» записана. Нажми «Сохранить» и назови голосовую команду.")
         } finally {
             node.recycle()
         }
@@ -201,6 +196,13 @@ class AppLearningAccessibilityService : AccessibilityService() {
             }
         })
         root.addView(header)
+        floatingPanelStatus = TextView(this).apply {
+            text = "Голосовое управление и обучение кнопок"
+            textSize = 11f
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding(8, 2, 8, 8)
+        }
+        root.addView(floatingPanelStatus)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun addButton(label: String, action: () -> Unit) {
             row.addView(Button(this).apply {
@@ -214,22 +216,19 @@ class AppLearningAccessibilityService : AccessibilityService() {
         addButton("Команды") {
             try { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
         }
-        addButton("Кнопки") { scanCurrentScreenButtons() }
-        addButton("Обуч.") {
+        addButton("Скан.") {
             val target = prefs.getString("learning_target_package", null)
             if (target.isNullOrBlank()) {
                 Toast.makeText(this, "Сначала выбери приложение в настройках обучения.", Toast.LENGTH_LONG).show()
+                updatePanelStatus("Выбери приложение в настройках обучения.")
             } else {
-                prefs.edit().putBoolean("learning_active", true).putBoolean("learning_panel_open", true).remove("pending_learning").apply()
-                try {
-                    startActivity(Intent(this, LearningPanelActivity::class.java)
-                        .putExtra("target_package", target)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (_: Exception) {
-                    Toast.makeText(this, "Не удалось открыть панель обучения.", Toast.LENGTH_LONG).show()
-                }
+                prefs.edit().putBoolean("learning_active", true)
+                    .putBoolean("learning_panel_open", true)
+                    .remove("pending_learning").apply()
+                updatePanelStatus("Сканирование включено. Нажми нужную кнопку в выбранном приложении.")
             }
         }
+        addButton("Сохранить") { promptAndSaveLearnedAction() }
         addButton("Голос") {
             val running = prefs.getBoolean("voice_service_running", false)
             if (running) {
@@ -308,8 +307,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
                     .putBoolean("learning_active", false)
                     .putBoolean("learning_panel_open", true)
                     .apply()
-                if (learningBadge == null) showLearningBadge()
-                updateLearningBadgeStatus("Выбрана кнопка «${selected.label}». Нажми «Сохранить» и назови команду.")
+                updatePanelStatus("Выбрана кнопка «${selected.label}». Нажми «Сохранить» и назови команду.")
                 Toast.makeText(this, "Выбрано: ${selected.label}", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Закрыть", null)
@@ -383,84 +381,16 @@ class AppLearningAccessibilityService : AccessibilityService() {
         floatingParams = null
     }
 
-    private fun showLearningBadge() {
-        if (learningBadge != null) return
-        val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(12, 10, 12, 10)
-            background = GradientDrawable().apply {
-                setColor(0xF0202832.toInt())
-                cornerRadius = 16f
-                setStroke(2, 0xFFFF4D4D.toInt())
-            }
-            elevation = 20f
-        }
-        val title = TextView(this).apply {
-            text = "WAKE-AK • ОБУЧЕНИЕ КНОПОК"
-            textSize = 13f
-            setTextColor(android.graphics.Color.WHITE)
-            setPadding(4, 3, 4, 8)
-        }
-        panel.addView(title)
-        learningBadgeStatus = TextView(this).apply {
-            text = if (prefs.getString("pending_learning", null).isNullOrBlank()) "Нажми нужную кнопку в выбранном приложении." else "Кнопка записана. Сохрани голосовую команду."
-            textSize = 12f
-            setTextColor(android.graphics.Color.WHITE)
-            setPadding(4, 3, 4, 8)
-        }
-        panel.addView(learningBadgeStatus)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(Button(this).apply {
-            text = "Сканировать"
-            textSize = 10f
-            setOnClickListener {
-                prefs.edit().putBoolean("learning_active", true).putBoolean("learning_panel_open", true).remove("pending_learning").apply()
-                updateLearningBadgeStatus("Сканирование включено. Нажми кнопку в приложении.")
-            }
-        }, LinearLayout.LayoutParams(0, 44, 1f))
-        row.addView(Button(this).apply {
-            text = "Сохранить"
-            textSize = 10f
-            setOnClickListener { promptAndSaveLearnedAction() }
-        }, LinearLayout.LayoutParams(0, 44, 1f))
-        row.addView(Button(this).apply {
-            text = "×"
-            textSize = 12f
-            setOnClickListener {
-                prefs.edit().putBoolean("learning_active", false).putBoolean("learning_panel_open", false).apply()
-                removeLearningBadge()
-            }
-        }, LinearLayout.LayoutParams(42, 44))
-        panel.addView(row)
-        val params = WindowManager.LayoutParams(
-            270, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = 12
-            y = 105
-        }
-        try {
-            windowManager?.addView(panel, params)
-            learningBadge = panel
-        } catch (_: Exception) {
-            learningBadge = null
-            learningBadgeStatus = null
-        }
-    }
-
-    private fun updateLearningBadgeStatus(message: String) {
-        learningBadgeStatus?.text = message
+    private fun updatePanelStatus(message: String) {
+        floatingPanelStatus?.text = message
     }
 
     private fun promptAndSaveLearnedAction() {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
         val raw = prefs.getString("pending_learning", null)
         if (raw.isNullOrBlank()) {
-            Toast.makeText(this, "Сначала нажми «Сканировать» и кнопку в приложении.", Toast.LENGTH_LONG).show()
+            updatePanelStatus("Сначала нажми «Скан.» и выбери кнопку на экране.")
+            Toast.makeText(this, "Сначала отсканируй кнопку.", Toast.LENGTH_LONG).show()
             return
         }
         val input = EditText(this).apply {
@@ -475,47 +405,50 @@ class AppLearningAccessibilityService : AccessibilityService() {
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить", null)
             .create()
-        dialog.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val command = input.text.toString().trim()
-                if (command.isBlank()) {
-                    input.error = "Введи голосовую команду"
-                    return@setOnClickListener
-                }
-                try {
-                    val item = JSONObject(raw)
-                    item.put("phrase", command)
-                    val actions = org.json.JSONArray(prefs.getString("learned_actions", "[]"))
-                    var replaced = false
-                    for (i in 0 until actions.length()) {
-                        if (actions.getJSONObject(i).optString("phrase").equals(command, true)) {
-                            actions.put(i, item)
-                            replaced = true
-                            break
-                        }
+        try {
+            dialog.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val command = input.text.toString().trim()
+                    if (command.isBlank()) {
+                        input.error = "Введи голосовую команду"
+                        return@setOnClickListener
                     }
-                    if (!replaced) actions.put(item)
-                    prefs.edit().putString("learned_actions", actions.toString()).remove("pending_learning").apply()
-                    updateLearningBadgeStatus("Сохранено: «$command». Нажми «Сканировать» для следующей кнопки.")
-                    Toast.makeText(this, "Команда сохранена.", Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                } catch (_: Exception) {
-                    Toast.makeText(this, "Не удалось сохранить команду.", Toast.LENGTH_LONG).show()
+                    try {
+                        val item = JSONObject(raw)
+                        item.put("phrase", command)
+                        val actions = try {
+                            JSONArray(prefs.getString("learned_actions", "[]"))
+                        } catch (_: Exception) { JSONArray() }
+                        var replaced = false
+                        for (i in 0 until actions.length()) {
+                            val old = actions.optJSONObject(i) ?: continue
+                            if (old.optString("phrase").equals(command, true)) {
+                                actions.put(i, item)
+                                replaced = true
+                                break
+                            }
+                        }
+                        if (!replaced) actions.put(item)
+                        val saved = prefs.edit()
+                            .putString("learned_actions", actions.toString())
+                            .remove("pending_learning")
+                            .commit()
+                        if (!saved) throw IllegalStateException("Не удалось записать настройки.")
+                        updatePanelStatus("Сохранено: «$command». Нажми «Скан.» для следующей кнопки.")
+                        Toast.makeText(this, "Команда сохранена.", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                    } catch (e: Exception) {
+                        updatePanelStatus("Ошибка сохранения. Данные кнопки оставлены для повторной попытки.")
+                        Toast.makeText(this, "Не удалось сохранить: ${e.message ?: "ошибка данных"}", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
+            dialog.show()
+        } catch (e: Exception) {
+            updatePanelStatus("Не удалось открыть окно сохранения команды.")
+            Toast.makeText(this, "Ошибка окна сохранения: ${e.message ?: "неизвестная ошибка"}", Toast.LENGTH_LONG).show()
         }
-        dialog.show()
-    }
-
-    private fun removeLearningBadge() {
-        val badge = learningBadge ?: return
-        try {
-            windowManager?.removeView(badge)
-        } catch (_: Exception) {
-        }
-        learningBadge = null
-        learningBadgeStatus = null
     }
 
     private fun runSavedAction(action: JSONObject): Boolean {
@@ -569,8 +502,8 @@ class AppLearningAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        removeLearningBadge()
         removeFloatingPanel()
+        floatingPanelStatus = null
         if (active === this) active = null
         super.onDestroy()
     }
