@@ -57,9 +57,12 @@ class AppLearningAccessibilityService : AccessibilityService() {
         if (event == null) return
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
         if (!prefs.getBoolean("learning_active", false)) {
-            if (!prefs.getString("pending_learning", null).isNullOrBlank()) {
+            if (prefs.getBoolean("learning_panel_open", false)) {
                 if (learningBadge == null) showLearningBadge()
-                updateLearningBadgeStatus("Кнопка записана. Введи голосовую команду и сохрани её.")
+                updateLearningBadgeStatus(
+                    if (!prefs.getString("pending_learning", null).isNullOrBlank()) "Кнопка записана. Сохрани голосовую команду."
+                    else "Панель обучения готова. Нажми «Сканировать» для следующей кнопки."
+                )
             } else {
                 removeLearningBadge()
             }
@@ -216,7 +219,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
             if (target.isNullOrBlank()) {
                 Toast.makeText(this, "Сначала выбери приложение в настройках обучения.", Toast.LENGTH_LONG).show()
             } else {
-                prefs.edit().putBoolean("learning_active", true).remove("pending_learning").apply()
+                prefs.edit().putBoolean("learning_active", true).putBoolean("learning_panel_open", true).remove("pending_learning").apply()
                 try {
                     startActivity(Intent(this, LearningPanelActivity::class.java)
                         .putExtra("target_package", target)
@@ -320,7 +323,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
             text = "Сканировать"
             textSize = 10f
             setOnClickListener {
-                prefs.edit().putBoolean("learning_active", true).remove("pending_learning").apply()
+                prefs.edit().putBoolean("learning_active", true).putBoolean("learning_panel_open", true).remove("pending_learning").apply()
                 updateLearningBadgeStatus("Сканирование включено. Нажми кнопку в приложении.")
             }
         }, LinearLayout.LayoutParams(0, 44, 1f))
@@ -333,7 +336,7 @@ class AppLearningAccessibilityService : AccessibilityService() {
             text = "×"
             textSize = 12f
             setOnClickListener {
-                prefs.edit().putBoolean("learning_active", false).apply()
+                prefs.edit().putBoolean("learning_active", false).putBoolean("learning_panel_open", false).apply()
                 removeLearningBadge()
             }
         }, LinearLayout.LayoutParams(42, 44))
