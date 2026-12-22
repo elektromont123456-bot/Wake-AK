@@ -151,10 +151,9 @@ class VoiceControlService : Service() {
     private fun initSpeakerVerification() {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
         if (!prefs.getBoolean("speaker_verification_enabled", false)) {
-            publish("Проверка говорящего выключена. Включи её в настройках для защиты команд.")
-            return
+            throw IllegalStateException("Для защиты команд сначала запиши свой голосовой профиль в настройках.")
         }
-        val raw = prefs.getString("speaker_embedding", null) ?: throw IllegalStateException("Сначала запиши голосовой профиль.")
+        val raw = prefs.getString("speaker_embedding", null) ?: throw IllegalStateException("Сначала запиши голосовой профиль владельца.")
         val json = JSONArray(raw)
         if (json.length() < 32) throw IllegalStateException("Голосовой профиль повреждён. Запиши его заново.")
         val profile = FloatArray(json.length()) { json.getDouble(it).toFloat() }
