@@ -68,6 +68,21 @@ class SettingsActivity : AppCompatActivity() {
         addFeature(content, "Запуск выбранных приложений", "feature_apps", true)
 
         content.addView(TextView(this).apply {
+            text = "Личный облегчённый движок команд"
+            textSize = 19f
+            setPadding(0, 24, 0, 8)
+        })
+        content.addView(TextView(this).apply {
+            text = "Без Whisper и облака. Распознаются фразы, которые ты сам запишешь. Можно добавлять варианты произношения, перезаписывать и удалять команды."
+            textSize = 14f
+            setPadding(0, 0, 0, 8)
+        })
+        content.addView(Button(this).apply {
+            text = "Обучить мои голосовые команды"
+            setOnClickListener { startActivity(Intent(this@SettingsActivity, VoiceCommandTrainingActivity::class.java)) }
+        })
+
+        content.addView(TextView(this).apply {
             text = "Язык голосового распознавания"
             textSize = 19f
             setPadding(0, 24, 0, 8)
@@ -90,7 +105,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         content.addView(languageSpinner)
         content.addView(TextView(this).apply {
-            text = "Первый запуск нового движка скачает модель Whisper Base (примерно 200 МБ) и VAD. После этого распознавание работает без интернета."
+            text = "Личные команды не требуют языковой модели и работают локально. Настройка языка оставлена для совместимости."
             textSize = 13f
             setPadding(0, 4, 0, 12)
         })
