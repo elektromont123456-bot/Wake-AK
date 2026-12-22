@@ -21,10 +21,15 @@ import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.*
 
 class VoiceControlService : Service() {
@@ -38,7 +43,9 @@ class VoiceControlService : Service() {
         private const val SPEAKER_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
     }
     private val main = Handler(Looper.getMainLooper())
-    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val serviceWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val processingWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(2))
+    private val pendingCommands = AtomicInteger(0)
     @Volatile private var running = false
     @Volatile private var recorder: AudioRecord? = null
     private var started = false
@@ -61,7 +68,10 @@ class VoiceControlService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!started) { started = true; running = true; active = true; worker.execute { runEngine() } }
+        if (!started) {
+            started = true; running = true; active = true
+            serviceWorker.execute { runEngine() }
+        }
         return START_STICKY
     }
 
@@ -72,7 +82,7 @@ class VoiceControlService : Service() {
             initSpeakerVerification()
             captureLoop()
         } catch (e: Exception) {
-            publish("Голосовой движок остановлен: ${e.message ?: "ошибка запуска"}")
+            publish("Ошибка голосового управления: ${e.message ?: "неизвестная ошибка"}. Сервис остановлен.")
             running = false
             stopSelf()
         } finally {
@@ -82,11 +92,29 @@ class VoiceControlService : Service() {
         }
     }
 
+    // Audio capture is kept separate from speaker verification and command matching.
+    // If Android invalidates the microphone session, reopen it instead of silently dying.
     private fun captureLoop() {
+        var failures = 0
+        while (running) {
+            try {
+                captureSession()
+                failures = 0
+            } catch (e: Exception) {
+                if (!running) break
+                failures++
+                publish("Микрофон переподключается (попытка $failures): ${e.message ?: "сбой чтения"}.")
+                if (failures >= 8) throw IllegalStateException("Микрофон не удаётся восстановить. Перезапусти управление.")
+                try { Thread.sleep(700) } catch (_: InterruptedException) { if (!running) break }
+            }
+        }
+    }
+
+    private fun captureSession() {
         val minBytes = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBytes <= 0) throw IllegalStateException("Микрофон не поддерживает 16 кГц.")
         val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, max(minBytes * 2, FRAME * 20))
+            AudioFormat.ENCODING_PCM_16BIT, max(minBytes * 3, FRAME * 30))
         if (input.state != AudioRecord.STATE_INITIALIZED) { input.release(); throw IllegalStateException("Не удалось открыть микрофон.") }
         recorder = input
         try { if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
@@ -95,65 +123,107 @@ class VoiceControlService : Service() {
         input.startRecording()
         val templates = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("personal_voice_commands", "[]") ?: "[]"
         val count = try { JSONArray(templates).length() } catch (_: Exception) { 0 }
-        publish(if (count > 0) "Wake-AK слушает постоянно. Личных команд: $count." else "Микрофон включён. Сначала запиши команды в разделе обучения.")
+        publish(if (count > 0) "Слушаю постоянно. Записанных команд: $count. Микрофон активен." else "Микрофон активен. Сначала запиши команды в разделе обучения.")
         val pcm = ShortArray(FRAME)
-        val utterance = ArrayList<Float>(RATE * 5)
+        val utterance = ArrayList<Float>(RATE * 4)
+        val preRoll = java.util.ArrayDeque<FloatArray>()
         var speech = false
         var silenceFrames = 0
         var noiseFloor = 0.0025
         while (running) {
             val n = input.read(pcm, 0, FRAME, AudioRecord.READ_BLOCKING)
-            if (n < 0) { if (running) throw IllegalStateException("Ошибка микрофона: $n"); break }
-            if (n != FRAME) continue
+            if (n < 0) throw IllegalStateException("AudioRecord вернул код $n")
+            if (n == 0) continue
             var sum = 0.0
             for (i in 0 until n) { val v = pcm[i] / 32768.0; sum += v * v }
             val rms = sqrt(sum / n)
-            if (!speech) noiseFloor = (noiseFloor * 0.96 + rms * 0.04).coerceIn(0.0005, 0.03)
-            val threshold = max(0.009, noiseFloor * 2.8)
-            if (rms > threshold) {
-                speech = true; silenceFrames = 0
-                for (i in 0 until n) utterance.add(pcm[i] / 32768.0f)
-            } else if (speech) {
-                silenceFrames++
-                for (i in 0 until n) utterance.add(pcm[i] / 32768.0f)
-                if (silenceFrames >= 28 || utterance.size >= RATE * 5) {
+            val threshold = max(0.008, noiseFloor * 2.7)
+            val frame = FloatArray(n) { pcm[it] / 32768.0f }
+            if (!speech) {
+                if (rms > threshold) {
+                    speech = true; silenceFrames = 0
+                    while (preRoll.isNotEmpty()) {
+                        val old = preRoll.removeFirst()
+                        for (v in old) utterance.add(v)
+                    }
+                    for (v in frame) utterance.add(v)
+                    publish("Слышу речь…")
+                } else {
+                    noiseFloor = (noiseFloor * 0.97 + rms * 0.03).coerceIn(0.0005, 0.03)
+                    preRoll.addLast(frame)
+                    while (preRoll.size > 5) preRoll.removeFirst()
+                }
+            } else {
+                for (v in frame) utterance.add(v)
+                if (rms > threshold) silenceFrames = 0 else silenceFrames++
+                if (silenceFrames >= 16 || utterance.size >= RATE * 4) {
                     val clip = utterance.toFloatArray()
                     utterance.clear(); speech = false; silenceFrames = 0
-                    if (clip.size >= RATE / 3) processUtterance(clip)
+                    preRoll.clear()
+                    if (clip.size >= RATE / 3) enqueueUtterance(clip)
                 }
             }
         }
     }
 
+    private fun enqueueUtterance(samples: FloatArray) {
+        val queued = pendingCommands.incrementAndGet()
+        if (queued > 3) {
+            pendingCommands.decrementAndGet()
+            publish("Команда не поставлена в очередь: обработчик занят. Повтори фразу через секунду.")
+            return
+        }
+        try {
+            processingWorker.execute {
+                try { processUtterance(samples) }
+                catch (e: Exception) { publish("Ошибка обработки команды: ${e.message ?: "неизвестная ошибка"}") }
+                finally { pendingCommands.decrementAndGet() }
+            }
+        } catch (_: Exception) {
+            pendingCommands.decrementAndGet()
+            publish("Обработчик занят. Повтори команду.")
+        }
+    }
+
     private fun processUtterance(samples: FloatArray) {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+        publish("Речь принята. Проверяю голос владельца…")
         if (prefs.getBoolean("speaker_verification_enabled", false)) {
-            val profile = speakerProfile ?: return
-            val verifier = speakerExtractor ?: return
+            val profile = speakerProfile ?: run { publish("Профиль владельца не загружен."); return }
+            val verifier = speakerExtractor ?: run { publish("Проверка владельца недоступна."); return }
             val stream = verifier.createStream()
             val accepted = try {
                 stream.acceptWaveform(samples, sampleRate = RATE); stream.inputFinished()
                 verifier.isReady(stream) && cosine(verifier.compute(stream), profile) >= 0.52f
             } catch (_: Exception) { false } finally { stream.release() }
-            if (!accepted) return
+            if (!accepted) { publish("Голос не совпал с профилем владельца. Команда отклонена."); return }
         }
+        publish("Голос подтверждён. Распознаю записанную команду…")
         val features = PersonalCommandEngine.extract(samples)
         val phrase = PersonalCommandEngine.bestMatch(features,
-            prefs.getString("personal_voice_commands", "[]") ?: "[]") ?: return
+            prefs.getString("personal_voice_commands", "[]") ?: "[]")
+        if (phrase == null) { publish("Речь обработана, но подходящая команда не найдена."); return }
         val now = System.currentTimeMillis()
-        if (phrase.equals(lastText, true) && now - lastAt < 2200L) return
+        if (phrase.equals(lastText, true) && now - lastAt < 1400L) {
+            publish("Повтор команды «$phrase» пропущен.")
+            return
+        }
         lastText = phrase; lastAt = now
+        publish("Распознано: «$phrase». Передаю в программу…")
         main.post {
-            if (running) publish("Команда: «$phrase». ${router.execute(phrase)}")
+            if (running) {
+                val result = try { router.execute(phrase) } catch (e: Exception) { "Ошибка выполнения: ${e.message ?: "неизвестная ошибка"}" }
+                publish("Выполнено: «$phrase» — $result")
+            }
         }
     }
 
     private fun initSpeakerVerification() {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
-        if (!prefs.getBoolean("speaker_verification_enabled", false)) {
+        if (!prefs.getBoolean("speaker_verification_enabled", false))
             throw IllegalStateException("Для защиты команд сначала запиши свой голосовой профиль в настройках.")
-        }
-        val raw = prefs.getString("speaker_embedding", null) ?: throw IllegalStateException("Сначала запиши голосовой профиль владельца.")
+        val raw = prefs.getString("speaker_embedding", null)
+            ?: throw IllegalStateException("Сначала запиши голосовой профиль владельца.")
         val json = JSONArray(raw)
         if (json.length() < 32) throw IllegalStateException("Голосовой профиль повреждён. Запиши его заново.")
         val profile = FloatArray(json.length()) { json.getDouble(it).toFloat() }
@@ -169,7 +239,7 @@ class VoiceControlService : Service() {
             throw IllegalStateException("Профиль голоса не совпадает с моделью. Запиши его заново.")
         }
         speakerExtractor = extractor; speakerProfile = profile
-        publish("Проверка голоса владельца включена.")
+        publish("Проверка голоса владельца готова.")
     }
 
     private fun cosine(a: FloatArray, b: FloatArray): Float {
@@ -207,10 +277,22 @@ class VoiceControlService : Service() {
 
     private fun publish(message: String) {
         main.post {
+            val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+            val history = try { JSONArray(prefs.getString("command_processing_log", "[]")) } catch (_: Exception) { JSONArray() }
+            history.put(JSONObject().put("time", System.currentTimeMillis()).put("message", message))
+            val trimmed = JSONArray()
+            for (i in max(0, history.length() - 50) until history.length()) trimmed.put(history.getJSONObject(i))
+            prefs.edit().putString("command_processing_log", trimmed.toString()).apply()
             getSystemService(NotificationManager::class.java).notify(101, notification(message))
             sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS, message))
         }
     }
-    override fun onDestroy() { running = false; active = false; stopCapture(); worker.shutdownNow(); super.onDestroy() }
+
+    override fun onDestroy() {
+        running = false; active = false
+        stopCapture()
+        serviceWorker.shutdownNow(); processingWorker.shutdownNow()
+        super.onDestroy()
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 }
