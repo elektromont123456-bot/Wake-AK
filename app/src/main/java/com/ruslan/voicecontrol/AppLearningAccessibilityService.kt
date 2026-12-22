@@ -380,8 +380,8 @@ class AppLearningAccessibilityService : AccessibilityService() {
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить", null)
             .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
         dialog.setOnShowListener {
-            dialog.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val command = input.text.toString().trim()
                 if (command.isBlank()) {
