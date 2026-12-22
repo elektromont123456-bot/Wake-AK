@@ -21,6 +21,7 @@ import android.text.InputType
 import androidx.appcompat.app.AlertDialog
 import android.widget.Button
 import android.widget.Toast
+import org.json.JSONArray
 import org.json.JSONObject
 
 class AppLearningAccessibilityService : AccessibilityService() {
