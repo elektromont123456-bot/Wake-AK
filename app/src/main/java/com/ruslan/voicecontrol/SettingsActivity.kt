@@ -111,12 +111,12 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         content.addView(TextView(this).apply {
-            text = "Распознавание только моего голоса"
+            text = "Проверка владельца 3D-Speaker (обязательна)"
             textSize = 19f
             setPadding(0, 24, 0, 8)
         })
         content.addView(TextView(this).apply {
-            text = if (!prefs.getString("speaker_embedding", null).isNullOrBlank()) "Голосовой профиль записан. Перед выполнением команд программа будет проверять говорящего." else "Голосовой профиль ещё не записан. Пока профиль не создан, команды доступны без проверки говорящего."
+            text = if (!prefs.getString("speaker_embedding", null).isNullOrBlank()) "Голосовой профиль записан. Перед выполнением команд программа будет проверять говорящего." else "Голосовой профиль ещё не записан. Голосовое управление не запустится, пока ты не запишешь свой голос."
             textSize = 14f
             setPadding(0, 0, 0, 8)
         })
