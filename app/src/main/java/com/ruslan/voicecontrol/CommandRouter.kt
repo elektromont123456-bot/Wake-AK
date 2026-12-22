@@ -14,7 +14,6 @@ import androidx.core.content.ContextCompat
 import java.text.Normalizer
 import java.util.Locale
 import java.util.regex.Pattern
-import kotlin.math.roundToInt
 
 class CommandRouter(private val context: Context) {
 
@@ -365,7 +364,7 @@ class CommandRouter(private val context: Context) {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val safePercent = percent.coerceIn(0, 100)
-        val value = (maxVolume * safePercent / 100f).roundToInt().coerceIn(0, maxVolume)
+        val value = (maxVolume * safePercent / 100f).toInt().coerceIn(0, maxVolume)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value, AudioManager.FLAG_SHOW_UI)
         return "Громкость установлена на $safePercent процентов."
     }
