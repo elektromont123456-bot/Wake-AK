@@ -2,16 +2,23 @@ package com.ruslan.voicecontrol
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
@@ -21,18 +28,38 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
+import kotlin.math.sqrt
 
 class VoiceProfileActivity : AppCompatActivity() {
     companion object {
         private const val RATE = 16000
+        private const val RECORD_SECONDS = 10
         private const val MODEL_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
         private const val MODEL_FILE = "speaker-eres2net.onnx"
     }
 
+    private val main = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
-    private lateinit var enrollButton: Button
+    private lateinit var timer: TextView
+    private lateinit var recordButton: Button
+    private lateinit var saveButton: Button
+    private lateinit var playButton: Button
+    private var pendingEmbedding: FloatArray? = null
+    private var recordedPcm: ShortArray? = null
+    @Volatile private var recording = false
+    private var countdownStartedAt = 0L
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!recording) return
+            val elapsed = ((SystemClock.elapsedRealtime() - countdownStartedAt) / 1000L).toInt()
+            val left = (RECORD_SECONDS - elapsed).coerceAtLeast(0)
+            timer.text = "Осталось: $left сек."
+            if (left > 0) main.postDelayed(this, 200)
+        }
+    }
+
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) enroll() else status.text = "Нужно разрешение на микрофон, чтобы записать голос."
+        if (granted) startEnrollment() else status.text = "Нужно разрешение на микрофон."
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,38 +67,75 @@ class VoiceProfileActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(32, 40, 32, 32)
+            setPadding(28, 28, 28, 24)
         }
         root.addView(TextView(this).apply {
-            text = "Обучение распознаванию твоего голоса"
-            textSize = 22f
+            text = "ГОЛОСОВОЙ ПАРОЛЬ WAKE-AK"
+            textSize = 21f
         })
         root.addView(TextView(this).apply {
-            text = "Нажми кнопку и говори обычным голосом около 10 секунд. Назови несколько предложений с разными словами, не кричи и не шепчи. Запись обработается на телефоне и сохранится только как математический голосовой профиль — исходная запись не сохраняется."
-            textSize = 16f
-            setPadding(0, 20, 0, 20)
-        })
-        status = TextView(this).apply {
-            text = if (hasProfile()) "Голосовой профиль уже записан. Можно обновить его." else "Голосовой профиль ещё не создан."
+            text = "Нажми «Начать запись» и говори обычным голосом до конца отсчёта. Лучше произнести несколько разных предложений. После записи можно прослушать образец и отдельно подтвердить сохранение."
             textSize = 15f
-            setPadding(0, 12, 0, 20)
+            setPadding(0, 14, 0, 14)
+        })
+        timer = TextView(this).apply {
+            text = "10"
+            textSize = 36f
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 12)
+        }
+        root.addView(timer)
+        status = TextView(this).apply {
+            text = if (hasProfile()) "Сохранённый голосовой пароль найден. Новая запись не заменит его без подтверждения." else "Голосовой пароль ещё не создан."
+            textSize = 14f
+            setPadding(0, 8, 0, 14)
         }
         root.addView(status)
-        enrollButton = Button(this).apply {
-            text = "Записать мой голос (10 секунд)"
+        recordButton = Button(this).apply {
+            text = "Начать запись — 10 секунд"
             setOnClickListener {
-                if (ContextCompat.checkSelfPermission(this@VoiceProfileActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) enroll()
+                if (ContextCompat.checkSelfPermission(this@VoiceProfileActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startEnrollment()
                 else permission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
-        root.addView(enrollButton)
+        root.addView(recordButton)
+        playButton = Button(this).apply {
+            text = "Прослушать записанный голос"
+            visibility = View.GONE
+            setOnClickListener { playRecording() }
+        }
+        root.addView(playButton)
+        saveButton = Button(this).apply {
+            text = "Сохранить голосовой пароль"
+            visibility = View.GONE
+            setOnClickListener { confirmSave() }
+        }
+        root.addView(saveButton)
         root.addView(Button(this).apply {
-            text = "Удалить мой голосовой профиль"
+            text = "Перезаписать"
             setOnClickListener {
-                getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
-                    .remove("speaker_embedding").putBoolean("speaker_verification_enabled", false).apply()
-                status.text = "Профиль удалён. Пока не запишешь новый, проверка говорящего выключена."
-                Toast.makeText(this@VoiceProfileActivity, "Голосовой профиль удалён.", Toast.LENGTH_SHORT).show()
+                pendingEmbedding = null
+                recordedPcm = null
+                saveButton.visibility = View.GONE
+                playButton.visibility = View.GONE
+                timer.text = "10"
+                status.text = "Можно записать голос заново. Старый сохранённый профиль пока не изменён."
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Удалить сохранённый голосовой пароль"
+            setOnClickListener {
+                AlertDialog.Builder(this@VoiceProfileActivity)
+                    .setTitle("Удалить голосовой пароль?")
+                    .setMessage("Проверка говорящего будет выключена.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Удалить") { _, _ ->
+                        getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
+                            .remove("speaker_embedding").putBoolean("speaker_verification_enabled", false).apply()
+                        pendingEmbedding = null
+                        saveButton.visibility = View.GONE
+                        status.text = "Сохранённый голосовой пароль удалён."
+                    }.show()
             }
         })
         root.addView(Button(this).apply { text = "Назад"; setOnClickListener { finish() } })
@@ -81,36 +145,53 @@ class VoiceProfileActivity : AppCompatActivity() {
     private fun hasProfile(): Boolean =
         !getSharedPreferences("voice_settings", MODE_PRIVATE).getString("speaker_embedding", null).isNullOrBlank()
 
-    private fun enroll() {
-        enrollButton.isEnabled = false
-        status.text = "Подготовка модели распознавания голоса…"
+    private fun startEnrollment() {
+        if (recording) return
+        recordButton.isEnabled = false
+        saveButton.visibility = View.GONE
+        playButton.visibility = View.GONE
+        pendingEmbedding = null
+        status.text = "Проверяю модель голосового профиля…"
         thread(name = "voice-enrollment") {
             var extractor: SpeakerEmbeddingExtractor? = null
+            var audio: AudioRecord? = null
             try {
                 val model = File(filesDir, MODEL_FILE)
-                if (!model.exists() || model.length() < 1_000_000L) downloadModel(model)
-                runOnUiThread { status.text = "Говори сейчас: запись длится 10 секунд…" }
-                val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                if (minBuffer <= 0) throw IllegalStateException("Микрофон не поддерживает 16 кГц")
-                val audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer * 2, RATE * 2))
-                if (audio.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("Не удалось открыть микрофон")
-                val pcm = ShortArray(RATE * 10)
-                try {
-                    audio.startRecording()
-                    var offset = 0
-                    while (offset < pcm.size) {
-                        val n = audio.read(pcm, offset, pcm.size - offset, AudioRecord.READ_BLOCKING)
-                        if (n < 0) throw IllegalStateException("Ошибка записи микрофона: $n")
-                        offset += n
-                    }
-                } finally {
-                    try { audio.stop() } catch (_: Exception) {}
-                    audio.release()
+                if (!model.exists() || model.length() < 1_000_000L) {
+                    runOnUiThread { status.text = "Загружаю модель проверки голоса. Это делается один раз…" }
+                    downloadModel(model)
                 }
+                val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (minBuffer <= 0) throw IllegalStateException("Микрофон не поддерживает 16 кГц.")
+                audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer * 2, RATE * 2))
+                if (audio.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("Не удалось открыть микрофон.")
+                val pcm = ShortArray(RATE * RECORD_SECONDS)
+                audio.startRecording()
+                recording = true
+                countdownStartedAt = SystemClock.elapsedRealtime()
+                runOnUiThread {
+                    timer.text = "Осталось: 10 сек."
+                    status.text = "ИДЁТ ЗАПИСЬ. Говори обычным голосом."
+                    main.removeCallbacks(tick)
+                    main.post(tick)
+                }
+                var offset = 0
+                while (offset < pcm.size && recording) {
+                    val n = audio.read(pcm, offset, pcm.size - offset, AudioRecord.READ_BLOCKING)
+                    if (n < 0) throw IllegalStateException("Ошибка чтения микрофона: $n")
+                    if (n > 0) offset += n
+                }
+                recording = false
+                main.removeCallbacks(tick)
+                try { audio.stop() } catch (_: Exception) {}
+                audio.release()
+                audio = null
+                if (offset < pcm.size) throw IllegalStateException("Запись остановлена раньше времени.")
                 val samples = FloatArray(pcm.size) { pcm[it] / 32768.0f }
-                val rms = kotlin.math.sqrt(samples.map { it * it }.average()).toFloat()
-                if (rms < 0.008f) throw IllegalStateException("Запись слишком тихая. Повтори в тихом месте, говоря ближе к микрофону.")
+                val rms = sqrt(samples.map { it * it }.average()).toFloat()
+                if (rms < 0.008f) throw IllegalStateException("Почти не слышно голос. Поднеси телефон ближе и повтори.")
+                runOnUiThread { timer.text = "10 секунд — готово"; status.text = "Запись завершена. Создаю голосовой шаблон…" }
                 extractor = SpeakerEmbeddingExtractor(config = SpeakerEmbeddingExtractorConfig(
                     model = model.absolutePath, numThreads = 2, debug = false, provider = "cpu"
                 ))
@@ -118,27 +199,78 @@ class VoiceProfileActivity : AppCompatActivity() {
                 val embedding = try {
                     stream.acceptWaveform(samples, sampleRate = RATE)
                     stream.inputFinished()
-                    if (!extractor.isReady(stream)) throw IllegalStateException("Не удалось получить образец голоса. Попробуй говорить непрерывно все 10 секунд.")
+                    if (!extractor.isReady(stream)) throw IllegalStateException("Модель не смогла обработать запись. Попробуй говорить непрерывнее.")
                     extractor.compute(stream)
                 } finally { stream.release() }
-                if (embedding.isEmpty()) throw IllegalStateException("Модель не создала голосовой профиль.")
+                if (embedding.isEmpty()) throw IllegalStateException("Не удалось создать голосовой шаблон.")
+                pendingEmbedding = embedding
+                recordedPcm = pcm
+                runOnUiThread {
+                    status.text = "Образец записан и обработан. Прослушай его, затем нажми «Сохранить голосовой пароль». Старый профиль пока сохранён."
+                    playButton.visibility = View.VISIBLE
+                    saveButton.visibility = View.VISIBLE
+                }
+            } catch (e: Exception) {
+                recording = false
+                main.removeCallbacks(tick)
+                runOnUiThread {
+                    timer.text = "10"
+                    status.text = "Запись не сохранена: ${e.message ?: "ошибка"}. Попробуй ещё раз."
+                }
+            } finally {
+                recording = false
+                main.removeCallbacks(tick)
+                try { audio?.stop() } catch (_: Exception) {}
+                try { audio?.release() } catch (_: Exception) {}
+                try { extractor?.release() } catch (_: Exception) {}
+                runOnUiThread { recordButton.isEnabled = true }
+            }
+        }
+    }
+
+    private fun playRecording() {
+        val pcm = recordedPcm ?: return
+        playButton.isEnabled = false
+        thread(name = "voice-preview") {
+            var track: AudioTrack? = null
+            try {
+                val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(maxOf(min, pcm.size * 2))
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(RECORD_SECONDS * 1000L + 250L)
+            } catch (_: Exception) {
+            } finally {
+                try { track?.stop() } catch (_: Exception) {}
+                try { track?.release() } catch (_: Exception) {}
+                runOnUiThread { playButton.isEnabled = true }
+            }
+        }
+    }
+
+    private fun confirmSave() {
+        val embedding = pendingEmbedding ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Сохранить голосовой пароль?")
+            .setMessage("Будет сохранён математический шаблон голоса. Сама аудиозапись после закрытия экрана не сохраняется. Новый шаблон заменит предыдущий.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
                 val json = JSONArray()
                 embedding.forEach { json.put(it.toDouble()) }
                 getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
                     .putString("speaker_embedding", json.toString())
                     .putBoolean("speaker_verification_enabled", true)
                     .apply()
-                runOnUiThread {
-                    status.text = "Голосовой профиль сохранён. Теперь Wake-AK будет проверять голос перед выполнением команд."
-                    Toast.makeText(this, "Твой голос успешно записан.", Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                runOnUiThread { status.text = "Не удалось записать голос: ${e.message ?: "ошибка"}. Попробуй ещё раз." }
-            } finally {
-                try { extractor?.release() } catch (_: Exception) {}
-                runOnUiThread { enrollButton.isEnabled = true }
-            }
-        }
+                pendingEmbedding = null
+                status.text = "Голосовой пароль сохранён и включён. Теперь Wake-AK будет проверять говорящего."
+                Toast.makeText(this, "Голосовой пароль сохранён.", Toast.LENGTH_LONG).show()
+                saveButton.visibility = View.GONE
+            }.show()
     }
 
     private fun downloadModel(destination: File) {
@@ -152,10 +284,16 @@ class VoiceProfileActivity : AppCompatActivity() {
             connection.connect()
             if (connection.responseCode !in 200..299) throw IllegalStateException("Не удалось скачать модель голоса: HTTP ${connection.responseCode}")
             connection.inputStream.use { input -> part.outputStream().use { input.copyTo(it) } }
-            if (part.length() < 1_000_000L || !part.renameTo(destination)) throw IllegalStateException("Модель голоса загрузилась не полностью.")
+            if (part.length() < 1_000_000L || !part.renameTo(destination)) throw IllegalStateException("Модель загрузилась не полностью.")
         } finally {
             connection.disconnect()
             part.delete()
         }
+    }
+
+    override fun onDestroy() {
+        recording = false
+        main.removeCallbacks(tick)
+        super.onDestroy()
     }
 }
