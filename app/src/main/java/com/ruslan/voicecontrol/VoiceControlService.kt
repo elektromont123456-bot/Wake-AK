@@ -120,49 +120,57 @@ class VoiceControlService : Service() {
         try { if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
         try { if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        input.startRecording()
-        val templates = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("personal_voice_commands", "[]") ?: "[]"
-        val count = try { JSONArray(templates).length() } catch (_: Exception) { 0 }
-        publish(if (count > 0) "Слушаю постоянно. Записанных команд: $count. Микрофон активен." else "Микрофон активен. Сначала запиши команды в разделе обучения.")
-        val pcm = ShortArray(FRAME)
-        val utterance = ArrayList<Float>(RATE * 4)
-        val preRoll = java.util.ArrayDeque<FloatArray>()
-        var speech = false
-        var silenceFrames = 0
-        var noiseFloor = 0.0025
-        while (running) {
-            val n = input.read(pcm, 0, FRAME, AudioRecord.READ_BLOCKING)
-            if (n < 0) throw IllegalStateException("AudioRecord вернул код $n")
-            if (n == 0) continue
-            var sum = 0.0
-            for (i in 0 until n) { val v = pcm[i] / 32768.0; sum += v * v }
-            val rms = sqrt(sum / n)
-            val threshold = max(0.008, noiseFloor * 2.7)
-            val frame = FloatArray(n) { pcm[it] / 32768.0f }
-            if (!speech) {
-                if (rms > threshold) {
-                    speech = true; silenceFrames = 0
-                    while (preRoll.isNotEmpty()) {
-                        val old = preRoll.removeFirst()
-                        for (v in old) utterance.add(v)
+        try {
+            input.startRecording()
+            val templates = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("personal_voice_commands", "[]") ?: "[]"
+            val count = try { JSONArray(templates).length() } catch (_: Exception) { 0 }
+            publish(if (count > 0) "Слушаю постоянно. Записанных команд: $count. Микрофон активен." else "Микрофон активен. Сначала запиши команды в разделе обучения.")
+            val pcm = ShortArray(FRAME)
+            val utterance = ArrayList<Float>(RATE * 4)
+            val preRoll = java.util.ArrayDeque<FloatArray>()
+            var speech = false
+            var silenceFrames = 0
+            var noiseFloor = 0.0025
+            while (running) {
+                val n = input.read(pcm, 0, FRAME, AudioRecord.READ_BLOCKING)
+                if (n < 0) throw IllegalStateException("AudioRecord вернул код $n")
+                if (n == 0) continue
+                var sum = 0.0
+                for (i in 0 until n) { val v = pcm[i] / 32768.0; sum += v * v }
+                val rms = sqrt(sum / n)
+                val threshold = max(0.008, noiseFloor * 2.7)
+                val frame = FloatArray(n) { pcm[it] / 32768.0f }
+                if (!speech) {
+                    if (rms > threshold) {
+                        speech = true; silenceFrames = 0
+                        while (preRoll.isNotEmpty()) {
+                            val old = preRoll.removeFirst()
+                            for (v in old) utterance.add(v)
+                        }
+                        for (v in frame) utterance.add(v)
+                        publish("Слышу речь…")
+                    } else {
+                        noiseFloor = (noiseFloor * 0.97 + rms * 0.03).coerceIn(0.0005, 0.03)
+                        preRoll.addLast(frame)
+                        while (preRoll.size > 5) preRoll.removeFirst()
                     }
-                    for (v in frame) utterance.add(v)
-                    publish("Слышу речь…")
                 } else {
-                    noiseFloor = (noiseFloor * 0.97 + rms * 0.03).coerceIn(0.0005, 0.03)
-                    preRoll.addLast(frame)
-                    while (preRoll.size > 5) preRoll.removeFirst()
-                }
-            } else {
-                for (v in frame) utterance.add(v)
-                if (rms > threshold) silenceFrames = 0 else silenceFrames++
-                if (silenceFrames >= 16 || utterance.size >= RATE * 4) {
-                    val clip = utterance.toFloatArray()
-                    utterance.clear(); speech = false; silenceFrames = 0
-                    preRoll.clear()
-                    if (clip.size >= RATE / 3) enqueueUtterance(clip)
+                    for (v in frame) utterance.add(v)
+                    if (rms > threshold) silenceFrames = 0 else silenceFrames++
+                    if (silenceFrames >= 16 || utterance.size >= RATE * 4) {
+                        val clip = utterance.toFloatArray()
+                        utterance.clear(); speech = false; silenceFrames = 0
+                        preRoll.clear()
+                        if (clip.size >= RATE / 3) enqueueUtterance(clip)
+                    }
                 }
             }
+        } finally {
+            try { input.stop() } catch (_: Exception) {}
+            try { input.release() } catch (_: Exception) {}
+            if (recorder === input) recorder = null
+            try { aec?.release() } catch (_: Exception) {}; aec = null
+            try { ns?.release() } catch (_: Exception) {}; ns = null
         }
     }
 
