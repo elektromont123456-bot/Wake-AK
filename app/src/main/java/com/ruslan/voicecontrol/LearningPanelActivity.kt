@@ -58,7 +58,7 @@ class LearningPanelActivity : AppCompatActivity() {
         root.addView(Button(this).apply {
             text = "Завершить обучение"
             setOnClickListener {
-                prefs.edit().putBoolean("learning_active", false).apply()
+                prefs.edit().putBoolean("learning_active", false).putBoolean("learning_panel_open", false).apply()
                 finish()
             }
         })
