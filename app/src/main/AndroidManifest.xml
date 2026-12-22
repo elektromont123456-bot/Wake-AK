@@ -50,6 +50,7 @@
 
         <activity android:name=".VoiceProfileActivity" android:exported="false" />
         <activity android:name=".VoiceCommandTrainingActivity" android:exported="false" />
+        <activity android:name=".CommandMonitorActivity" android:exported="false" />
 
         <activity
             android:name=".AppVoiceLearningActivity"
