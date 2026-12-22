@@ -82,6 +82,11 @@ class SettingsActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@SettingsActivity, VoiceCommandTrainingActivity::class.java)) }
         })
 
+        content.addView(Button(this).apply {
+            text = "Окно обработки команд / журнал"
+            setOnClickListener { startActivity(Intent(this@SettingsActivity, CommandMonitorActivity::class.java)) }
+        })
+
         content.addView(TextView(this).apply {
             text = "Язык голосового распознавания"
             textSize = 19f
