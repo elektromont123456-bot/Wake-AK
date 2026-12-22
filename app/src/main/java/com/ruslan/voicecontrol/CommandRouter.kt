@@ -41,10 +41,12 @@ class CommandRouter(private val context: Context) {
             cmd.contains("будильник") -> if (enabled("feature_alarm", true)) handleAlarm(cmd) else "Будильник выключен в настройках."
             cmd.contains("youtube") || cmd.contains("ютуб") -> if (enabled("feature_apps", true) && isPackageEnabled("com.google.android.youtube")) handleYouTube(cmd) else "YouTube выключен в настройках приложений."
             cmd.contains("гугл") || cmd.contains("найди") || cmd.contains("поиск") -> if (enabled("feature_search", true)) handleGoogleSearch(cmd) else "Поиск выключен в настройках."
-            cmd.contains("громче") || cmd.contains("прибавь громкость") -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_RAISE, "Громкость увеличена") else "Управление громкостью выключено."
-            cmd.contains("тише") || cmd.contains("убавь громкость") -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_LOWER, "Громкость уменьшена") else "Управление громкостью выключено."
-            cmd.contains("без звука") -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_MUTE, "Звук выключен") else "Управление громкостью выключено."
-            cmd.contains("фотоаппарат") || cmd.contains("камер") -> if (enabled("feature_camera", true)) openCamera("Открываю камеру") else "Камера выключена в настройках."
+            cmd.contains("громкость") && Regex("\\d{1,3}").containsMatchIn(cmd) -> if (enabled("feature_volume", true)) setMusicVolume(Regex("\\d{1,3}").find(cmd)?.value?.toIntOrNull() ?: 50) else "Управление громкостью выключено."
+            cmd.contains("громче") || cmd.contains("прибавь громкость") || cmd.contains("увеличь звук") || cmd == "звук плюс" -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_RAISE, "Громкость увеличена") else "Управление громкостью выключено."
+            cmd.contains("тише") || cmd.contains("убавь громкость") || cmd.contains("уменьши звук") || cmd == "звук минус" -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_LOWER, "Громкость уменьшена") else "Управление громкостью выключено."
+            cmd.contains("без звука") || cmd == "выключи звук" || cmd == "звук выключи" -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_MUTE, "Звук выключен") else "Управление громкостью выключено."
+            cmd.contains("включи звук") || cmd == "звук включи" -> if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_UNMUTE, "Звук включён") else "Управление громкостью выключено."
+            cmd.contains("фотоаппарат") || cmd.contains("камер") || cmd == "сделай фото" || cmd == "сфотографируй" -> if (enabled("feature_camera", true)) openCamera("Открываю камеру") else "Камера выключена в настройках."
             cmd == "телефон" || cmd == "открой телефон" || cmd == "запусти телефон" -> openDialer()
             enabled("feature_apps", true) -> launchSelectedApp(cmd) ?: "Команда не распознана: $rawCommand"
             else -> "Запуск приложений выключен в настройках."
@@ -233,6 +235,12 @@ class CommandRouter(private val context: Context) {
             "маша" -> setOf("маша", "мария")
             "петя" -> setOf("петя", "петр")
             "ваня" -> setOf("ваня", "иван")
+            "вася" -> setOf("вася", "василий")
+            "миша" -> setOf("миша", "михаил")
+            "дима" -> setOf("дима", "дмитрий")
+            "серёжа", "сережа" -> setOf("серёжа", "сережа", "сергей")
+            "оля" -> setOf("оля", "ольга")
+            "наташа" -> setOf("наташа", "наталья")
             else -> setOf(wanted)
         }
         val projection = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
@@ -350,6 +358,15 @@ class CommandRouter(private val context: Context) {
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
         audioManager.adjustStreamVolume(AudioManager.STREAM_RING, direction, 0)
         return message
+    }
+
+    private fun setMusicVolume(percent: Int): String {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val safePercent = percent.coerceIn(0, 100)
+        val value = (maxVolume * safePercent / 100f).roundToInt().coerceIn(0, maxVolume)
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value, AudioManager.FLAG_SHOW_UI)
+        return "Громкость установлена на $safePercent процентов."
     }
 
     private fun openCamera(message: String): String {
