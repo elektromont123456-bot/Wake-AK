@@ -230,7 +230,7 @@ class SettingsActivity : AppCompatActivity() {
                 if (learningPackages.isEmpty()) { Toast.makeText(this@SettingsActivity, "Не найдено приложений для обучения.", Toast.LENGTH_LONG).show(); return@setOnClickListener }
                 val selectedPackage = learningPackages.getOrNull(targetSpinner.selectedItemPosition) ?: return@setOnClickListener
                 getSharedPreferences("voice_settings", MODE_PRIVATE).edit()
-                    .putString("learning_target_package", selectedPackage).putBoolean("learning_active", true).remove("pending_learning").apply()
+                    .putString("learning_target_package", selectedPackage).putBoolean("learning_active", true).putBoolean("learning_panel_open", true).remove("pending_learning").apply()
                 status.text = "Открываю выбранное приложение. Нажми нужную кнопку — Wake-AK запишет её автоматически."
                 val panelIntent = Intent(this@SettingsActivity, LearningPanelActivity::class.java)
                     .putExtra("target_package", selectedPackage)
