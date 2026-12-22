@@ -18,44 +18,30 @@ import android.os.Looper
 import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.k2fsa.sherpa.onnx.*
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import java.io.BufferedInputStream
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
+import org.json.JSONArray
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
-import java.util.concurrent.Executors
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.*
 
-/** Continuous microphone capture; sherpa-onnx/VAD processes speech without Android SpeechRecognizer restarts or audio-focus requests. */
 class VoiceControlService : Service() {
     companion object {
         const val CHANNEL_ID = "ruslan_voice_channel"
         const val ACTION_STATUS = "com.ruslan.voicecontrol.STATUS"
         const val EXTRA_STATUS = "status"
         private const val RATE = 16000
-        private const val WINDOW = 512
-        private const val MODEL_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2"
-        private const val VAD_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+        private const val FRAME = 320
         private const val SPEAKER_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
     }
-
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
-    private val decoder = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(2), ThreadPoolExecutor.DiscardOldestPolicy())
-    private lateinit var router: CommandRouter
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     @Volatile private var running = false
     @Volatile private var recorder: AudioRecord? = null
     private var started = false
-    private var recognizer: OfflineRecognizer? = null
-    private var vad: Vad? = null
+    private lateinit var router: CommandRouter
     private var speakerExtractor: SpeakerEmbeddingExtractor? = null
     @Volatile private var speakerProfile: FloatArray? = null
     private var aec: AcousticEchoCanceler? = null
@@ -67,252 +53,142 @@ class VoiceControlService : Service() {
         super.onCreate()
         router = CommandRouter(this)
         val channel = NotificationChannel(CHANNEL_ID, "Голосовое управление", NotificationManager.IMPORTANCE_LOW).apply {
-            setSound(null, null)
-            enableVibration(false)
+            setSound(null, null); enableVibration(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        startForeground(101, notification("Подготовка локального движка…"))
+        startForeground(101, notification("Подготовка личного голосового движка…"))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!started) {
-            started = true
-            running = true
-            worker.execute { runEngine() }
-        }
+        if (!started) { started = true; running = true; worker.execute { runEngine() } }
         return START_STICKY
     }
 
     private fun runEngine() {
         try {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                publish("Нет разрешения на микрофон.")
-                stopSelf()
-                return
-            }
-            val dir = File(filesDir, "sherpa_whisper_base")
-            val vadFile = File(filesDir, "silero_vad.onnx")
-            if (!modelReady(dir) || !vadFile.exists() || vadFile.length() < 100_000L) {
-                publish("Первый запуск: загружаю языковую модель Whisper Base (около 200 МБ). Нужен интернет.")
-                if (!modelReady(dir)) installModel(dir)
-                if (!vadFile.exists() || vadFile.length() < 100_000L) download(VAD_URL, vadFile)
-            }
-            val lang = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("recognition_language", "ru") ?: "ru"
-            val whisper = OfflineWhisperModelConfig().apply {
-                encoder = File(dir, "base-encoder.int8.onnx").absolutePath
-                decoder = File(dir, "base-decoder.int8.onnx").absolutePath
-                language = if (lang == "uk") "uk" else "ru"
-                task = "transcribe"
-            }
-            val model = OfflineModelConfig().apply {
-                this.whisper = whisper
-                tokens = File(dir, "base-tokens.txt").absolutePath
-                numThreads = max(2, min(4, Runtime.getRuntime().availableProcessors()))
-                debug = false
-                provider = "cpu"
-                modelType = "whisper"
-            }
-            val recognizerConfig = OfflineRecognizerConfig().apply {
-                modelConfig = model
-                decodingMethod = "greedy_search"
-            }
-            recognizer = OfflineRecognizer(config = recognizerConfig)
-
-            val silero = SileroVadModelConfig().apply {
-                this.model = vadFile.absolutePath
-                threshold = 0.58f
-                minSilenceDuration = 0.45f
-                minSpeechDuration = 0.30f
-                windowSize = WINDOW
-                maxSpeechDuration = 7.0f
-            }
-            val vadConfig = VadModelConfig().apply {
-                sileroVadModelConfig = silero
-                sampleRate = RATE
-                numThreads = 1
-                debug = false
-                provider = "cpu"
-            }
-            vad = Vad(config = vadConfig)
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                throw IllegalStateException("Нет разрешения на микрофон.")
             initSpeakerVerification()
             captureLoop()
         } catch (e: Exception) {
-            publish("Ошибка голосового движка: ${e.message ?: "не удалось запустить"}. Проверь интернет и перезапусти управление.")
+            publish("Голосовой движок остановлен: ${e.message ?: "ошибка запуска"}")
             running = false
             stopSelf()
         } finally {
             stopCapture()
-            decoder.shutdown()
-            try { decoder.awaitTermination(20, TimeUnit.SECONDS) } catch (_: Exception) { decoder.shutdownNow() }
-            try { vad?.release() } catch (_: Exception) {}
-            vad = null
-            try { recognizer?.release() } catch (_: Exception) {}
-            recognizer = null
             try { speakerExtractor?.release() } catch (_: Exception) {}
-            speakerExtractor = null
-            speakerProfile = null
+            speakerExtractor = null; speakerProfile = null
         }
     }
 
     private fun captureLoop() {
         val minBytes = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        if (minBytes <= 0) throw IllegalStateException("Микрофон не поддерживает 16 кГц")
-        val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(minBytes * 2, WINDOW * 16))
-        if (input.state != AudioRecord.STATE_INITIALIZED) {
-            input.release()
-            throw IllegalStateException("Не удалось открыть микрофон")
-        }
+        if (minBytes <= 0) throw IllegalStateException("Микрофон не поддерживает 16 кГц.")
+        val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, max(minBytes * 2, FRAME * 20))
+        if (input.state != AudioRecord.STATE_INITIALIZED) { input.release(); throw IllegalStateException("Не удалось открыть микрофон.") }
         recorder = input
         try { if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
         try { if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
-
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         input.startRecording()
-        publish("Wake-AK слушает. Движок работает без перезапуска и не запрашивает аудиофокус.")
-        val pcm = ShortArray(WINDOW)
-        val floats = FloatArray(WINDOW)
+        val templates = getSharedPreferences("voice_settings", MODE_PRIVATE).getString("personal_voice_commands", "[]") ?: "[]"
+        val count = try { JSONArray(templates).length() } catch (_: Exception) { 0 }
+        publish(if (count > 0) "Wake-AK слушает постоянно. Личных команд: $count." else "Микрофон включён. Сначала запиши команды в разделе обучения.")
+        val pcm = ShortArray(FRAME)
+        val utterance = ArrayList<Float>(RATE * 5)
+        var speech = false
+        var silenceFrames = 0
+        var noiseFloor = 0.0025
         while (running) {
-            var filled = 0
-            while (filled < WINDOW && running) {
-                val n = input.read(pcm, filled, WINDOW - filled, AudioRecord.READ_BLOCKING)
-                if (n < 0) {
-                    if (running) throw IllegalStateException("Ошибка чтения микрофона: $n")
-                    break
+            val n = input.read(pcm, 0, FRAME, AudioRecord.READ_BLOCKING)
+            if (n < 0) { if (running) throw IllegalStateException("Ошибка микрофона: $n"); break }
+            if (n != FRAME) continue
+            var sum = 0.0
+            for (i in 0 until n) { val v = pcm[i] / 32768.0; sum += v * v }
+            val rms = sqrt(sum / n)
+            if (!speech) noiseFloor = (noiseFloor * 0.96 + rms * 0.04).coerceIn(0.0005, 0.03)
+            val threshold = max(0.009, noiseFloor * 2.8)
+            if (rms > threshold) {
+                speech = true; silenceFrames = 0
+                for (i in 0 until n) utterance.add(pcm[i] / 32768.0f)
+            } else if (speech) {
+                silenceFrames++
+                for (i in 0 until n) utterance.add(pcm[i] / 32768.0f)
+                if (silenceFrames >= 28 || utterance.size >= RATE * 5) {
+                    val clip = utterance.toFloatArray()
+                    utterance.clear(); speech = false; silenceFrames = 0
+                    if (clip.size >= RATE / 3) processUtterance(clip)
                 }
-                if (n > 0) filled += n
-            }
-            if (!running) break
-            if (filled != WINDOW) continue
-            for (i in 0 until WINDOW) floats[i] = pcm[i] / 32768.0f
-            val detector = vad ?: break
-            detector.acceptWaveform(floats)
-            while (!detector.empty()) {
-                val samples = detector.front().samples
-                if (samples.isNotEmpty() && running) {
-                    try { decoder.execute { decodeSegment(samples.copyOf()) } } catch (_: Exception) {}
-                }
-                detector.pop()
             }
         }
     }
 
-    private fun decodeSegment(samples: FloatArray) {
-        val profile = speakerProfile
-        if (profile != null) {
+    private fun processUtterance(samples: FloatArray) {
+        val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("speaker_verification_enabled", false)) {
+            val profile = speakerProfile ?: return
             val verifier = speakerExtractor ?: return
-            val speakerStream = verifier.createStream()
+            val stream = verifier.createStream()
             val accepted = try {
-                speakerStream.acceptWaveform(samples, sampleRate = RATE)
-                speakerStream.inputFinished()
-                if (!verifier.isReady(speakerStream)) false
-                else cosineSimilarity(verifier.compute(speakerStream), profile) >= 0.52f
-            } finally { speakerStream.release() }
+                stream.acceptWaveform(samples, sampleRate = RATE); stream.inputFinished()
+                verifier.isReady(stream) && cosine(verifier.compute(stream), profile) >= 0.52f
+            } catch (_: Exception) { false } finally { stream.release() }
             if (!accepted) return
         }
-        val engine = recognizer ?: return
-        val stream = engine.createStream()
-        try {
-            stream.acceptWaveform(samples, RATE)
-            engine.decode(stream)
-            val text = engine.getResult(stream).text.lowercase(Locale.ROOT)
-                .replace(Regex("[^а-яёіїєґa-z0-9 ]"), " ")
-                .replace(Regex("\\s+"), " ").trim()
-            if (text.isBlank()) return
-            val now = System.currentTimeMillis()
-            if (text == lastText && now - lastAt < 2200L) return
-            lastText = text
-            lastAt = now
-            main.post {
-                if (running) publish("Распознано: «$text». ${router.execute(text)}")
-            }
-        } finally {
-            stream.release()
+        val features = PersonalCommandEngine.extract(samples)
+        val phrase = PersonalCommandEngine.bestMatch(features,
+            prefs.getString("personal_voice_commands", "[]") ?: "[]") ?: return
+        val now = System.currentTimeMillis()
+        if (phrase.equals(lastText, true) && now - lastAt < 2200L) return
+        lastText = phrase; lastAt = now
+        main.post {
+            if (running) publish("Команда: «$phrase». ${router.execute(phrase)}")
         }
     }
 
     private fun initSpeakerVerification() {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
-        if (!prefs.getBoolean("speaker_verification_enabled", false)) return
-        val raw = prefs.getString("speaker_embedding", null)
-            ?: throw IllegalStateException("Включена проверка голоса, но профиль не найден. Запиши голос заново в настройках.")
-        val json = org.json.JSONArray(raw)
-        if (json.length() < 32) throw IllegalStateException("Голосовой профиль повреждён. Запиши голос заново.")
+        if (!prefs.getBoolean("speaker_verification_enabled", false)) {
+            publish("Проверка говорящего выключена. Включи её в настройках для защиты команд.")
+            return
+        }
+        val raw = prefs.getString("speaker_embedding", null) ?: throw IllegalStateException("Сначала запиши голосовой профиль.")
+        val json = JSONArray(raw)
+        if (json.length() < 32) throw IllegalStateException("Голосовой профиль повреждён. Запиши его заново.")
         val profile = FloatArray(json.length()) { json.getDouble(it).toFloat() }
         val modelFile = File(filesDir, "speaker-eres2net.onnx")
         if (!modelFile.exists() || modelFile.length() < 1_000_000L) {
-            publish("Загружаю локальную модель проверки говорящего…")
+            publish("Загружаю модель 3D-Speaker для проверки владельца…")
             download(SPEAKER_URL, modelFile)
         }
         val extractor = SpeakerEmbeddingExtractor(config = SpeakerEmbeddingExtractorConfig(
-            model = modelFile.absolutePath, numThreads = 2, debug = false, provider = "cpu"
-        ))
+            model = modelFile.absolutePath, numThreads = 2, debug = false, provider = "cpu"))
         if (extractor.dim() != profile.size) {
             extractor.release()
-            throw IllegalStateException("Размер голосового профиля не совпадает с моделью. Запиши голос заново.")
+            throw IllegalStateException("Профиль голоса не совпадает с моделью. Запиши его заново.")
         }
-        speakerExtractor = extractor
-        speakerProfile = profile
-        publish("Проверка твоего голоса включена. Короткие фразы могут требовать повторения.")
+        speakerExtractor = extractor; speakerProfile = profile
+        publish("Проверка голоса владельца включена.")
     }
 
-    private fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
+    private fun cosine(a: FloatArray, b: FloatArray): Float {
         if (a.size != b.size || a.isEmpty()) return -1f
-        var dot = 0.0
-        var aa = 0.0
-        var bb = 0.0
-        for (i in a.indices) {
-            dot += a[i] * b[i]
-            aa += a[i] * a[i]
-            bb += b[i] * b[i]
-        }
-        if (aa <= 0.0 || bb <= 0.0) return -1f
-        return (dot / kotlin.math.sqrt(aa * bb)).toFloat()
-    }
-
-    private fun modelReady(dir: File): Boolean =
-        File(dir, "base-encoder.int8.onnx").let { it.exists() && it.length() > 1_000_000L } &&
-        File(dir, "base-decoder.int8.onnx").let { it.exists() && it.length() > 1_000_000L } &&
-        File(dir, "base-tokens.txt").let { it.exists() && it.length() > 10_000L }
-
-    private fun installModel(dir: File) {
-        dir.deleteRecursively()
-        if (!dir.mkdirs() && !dir.exists()) throw IllegalStateException("Не удалось создать папку модели")
-        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20000; readTimeout = 60000; instanceFollowRedirects = true
-        }
-        try {
-            connection.connect()
-            if (connection.responseCode !in 200..299) throw IllegalStateException("Ошибка загрузки модели: HTTP ${connection.responseCode}")
-            TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(connection.inputStream))).use { tar ->
-                val needed = setOf("base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt")
-                var entry = tar.nextTarEntry
-                while (entry != null) {
-                    if (entry.isFile) {
-                        val name = entry.name.substringAfterLast('/')
-                        if (name in needed) FileOutputStream(File(dir, name)).use { tar.copyTo(it) }
-                    }
-                    entry = tar.nextTarEntry
-                }
-            }
-        } finally { connection.disconnect() }
-        if (!modelReady(dir)) {
-            dir.deleteRecursively()
-            throw IllegalStateException("Модель загрузилась не полностью. Повтори запуск при стабильном интернете.")
-        }
+        var dot = 0.0; var aa = 0.0; var bb = 0.0
+        for (i in a.indices) { dot += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i] }
+        return if (aa <= 0.0 || bb <= 0.0) -1f else (dot / sqrt(aa * bb)).toFloat()
     }
 
     private fun download(url: String, destination: File) {
-        val part = File(destination.parentFile, destination.name + ".part")
-        part.delete()
+        val part = File(filesDir, destination.name + ".part")
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000; readTimeout = 60000; instanceFollowRedirects = true
         }
         try {
             connection.connect()
-            if (connection.responseCode !in 200..299) throw IllegalStateException("Не удалось загрузить файл VAD")
+            if (connection.responseCode !in 200..299) throw IllegalStateException("Не удалось загрузить модель проверки голоса: HTTP ${connection.responseCode}")
             connection.inputStream.use { input -> FileOutputStream(part).use { input.copyTo(it) } }
-            if (part.length() < 100_000L || !part.renameTo(destination)) throw IllegalStateException("Файл VAD загружен не полностью")
+            if (part.length() < 1_000_000L || !part.renameTo(destination)) throw IllegalStateException("Модель проверки голоса загрузилась не полностью.")
         } finally { connection.disconnect(); part.delete() }
     }
 
@@ -320,10 +196,8 @@ class VoiceControlService : Service() {
         try { recorder?.stop() } catch (_: Exception) {}
         try { recorder?.release() } catch (_: Exception) {}
         recorder = null
-        try { aec?.release() } catch (_: Exception) {}
-        aec = null
-        try { ns?.release() } catch (_: Exception) {}
-        ns = null
+        try { aec?.release() } catch (_: Exception) {}; aec = null
+        try { ns?.release() } catch (_: Exception) {}; ns = null
     }
 
     private fun notification(message: String): Notification =
@@ -337,14 +211,6 @@ class VoiceControlService : Service() {
             sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS, message))
         }
     }
-
-    override fun onDestroy() {
-        running = false
-        stopCapture()
-        worker.shutdownNow()
-        decoder.shutdown()
-        super.onDestroy()
-    }
-
+    override fun onDestroy() { running = false; stopCapture(); worker.shutdownNow(); super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
 }
