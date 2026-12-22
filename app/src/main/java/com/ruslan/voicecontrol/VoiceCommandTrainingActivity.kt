@@ -39,6 +39,27 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         })
         phrase = EditText(this).apply { hint = "Текст команды"; isSingleLine = true }
         root.addView(phrase)
+        root.addView(TextView(this).apply {
+            text = "Быстрые стандартные команды — нажми, чтобы подставить фразу, затем запиши её своим голосом:"
+            textSize = 13f
+            setPadding(0, 8, 0, 4)
+        })
+        val presets = listOf(
+            "Громче", "Тише", "Без звука", "Включи звук",
+            "Громкость 50 процентов", "Открой камеру", "Сделай фото",
+            "Открой телефон", "Вася позвонить"
+        )
+        presets.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEach { preset ->
+                row.addView(Button(this).apply {
+                    text = preset
+                    textSize = 11f
+                    setOnClickListener { phrase.setText(preset); phrase.setSelection(phrase.text.length) }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            root.addView(row)
+        }
         record = Button(this).apply {
             text = "Записать образец (3 секунды)"
             setOnClickListener {
