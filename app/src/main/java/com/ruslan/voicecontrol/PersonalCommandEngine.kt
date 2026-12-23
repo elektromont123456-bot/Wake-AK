@@ -152,10 +152,10 @@ object PersonalCommandEngine {
         val best = ranked[0]
         // При нескольких командах требуем не только хорошее совпадение,
         // но и заметный отрыв от второго результата. Иначе не выполняем ничего.
-        if (best.value > 0.34) return null
+        if (best.value > 0.64) return null
         if (ranked.size > 1) {
             val second = ranked[1]
-            if (best.value > 0.30 || second.value - best.value < 0.04) return null
+            if (best.value > 0.60 || second.value - best.value < 0.05) return null
         }
         return best.key
     }
@@ -165,10 +165,13 @@ object PersonalCommandEngine {
         if (n == 0 || m == 0 || abs(n - m) > max(n, m) * 0.65) return Double.MAX_VALUE
         var prev = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
         var cur = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
+        var prevLen = IntArray(m + 1)
+        var curLen = IntArray(m + 1)
         prev[0] = 0.0
         val band = max(10, max(n, m) / 4 + abs(n - m))
         for (i in 1..n) {
             cur.fill(Double.POSITIVE_INFINITY)
+            curLen.fill(0)
             val center = (i.toDouble() * m / n).roundToInt()
             val from = max(1, center - band)
             val to = min(m, center + band)
@@ -178,10 +181,19 @@ object PersonalCommandEngine {
                 val size = min(x.size, y.size)
                 for (k in 0 until size) dot += x[k] * y[k]
                 val cost = (1.0 - dot.coerceIn(-1.0, 1.0)) / 2.0
-                cur[j] = cost + minOf(prev[j], cur[j - 1], prev[j - 1])
+                var bestCost = prev[j - 1]
+                var bestLen = prevLen[j - 1]
+                if (prev[j] < bestCost) { bestCost = prev[j]; bestLen = prevLen[j] }
+                if (cur[j - 1] < bestCost) { bestCost = cur[j - 1]; bestLen = curLen[j - 1] }
+                if (bestCost.isFinite()) {
+                    cur[j] = cost + bestCost
+                    curLen[j] = bestLen + 1
+                }
             }
             val swap = prev; prev = cur; cur = swap
+            val lenSwap = prevLen; prevLen = curLen; curLen = lenSwap
         }
-        return prev[m] / (n + m).toDouble() * 2.0
+        val pathLength = prevLen[m]
+        return if (pathLength > 0) prev[m] / pathLength else Double.MAX_VALUE
     }
 }
