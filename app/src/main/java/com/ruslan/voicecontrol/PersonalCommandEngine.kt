@@ -136,13 +136,28 @@ object PersonalCommandEngine {
 
     fun bestMatch(input: List<FloatArray>, commandsJson: String): String? {
         if (input.size < 5) return null
-        var bestPhrase: String? = null
-        var best = Double.MAX_VALUE
+
+        // Несколько записанных вариантов одной фразы считаются одной командой.
+        // Это позволяет сравнивать именно разные команды, а не дубли шаблонов.
+        val phraseScores = linkedMapOf<String, Double>()
         for ((phrase, template) in templates(commandsJson)) {
             val score = dtw(input, template)
-            if (score < best) { best = score; bestPhrase = phrase }
+            val key = phrase.trim().lowercase()
+            val previous = phraseScores[key]
+            if (previous == null || score < previous) phraseScores[key] = score
         }
-        return if (best <= 0.34) bestPhrase else null
+        if (phraseScores.isEmpty()) return null
+
+        val ranked = phraseScores.entries.sortedBy { it.value }
+        val best = ranked[0]
+        // При нескольких командах требуем не только хорошее совпадение,
+        // но и заметный отрыв от второго результата. Иначе не выполняем ничего.
+        if (best.value > 0.34) return null
+        if (ranked.size > 1) {
+            val second = ranked[1]
+            if (best.value > 0.30 || second.value - best.value < 0.04) return null
+        }
+        return best.key
     }
 
     private fun dtw(a: List<FloatArray>, b: List<FloatArray>): Double {
