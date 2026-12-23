@@ -20,6 +20,14 @@ object PersonalCommandEngine {
         val result = ArrayList<FloatArray>()
         val real = DoubleArray(FFT_SIZE)
         val imag = DoubleArray(FFT_SIZE)
+        val spectrum = DoubleArray(FFT_SIZE / 2 + 1)
+        val bands = DoubleArray(BANDS)
+        val melMin = hzToMel(80.0)
+        val melMax = hzToMel(7600.0)
+        val points = IntArray(BANDS + 2) { i ->
+            val mel = melMin + (melMax - melMin) * i / (BANDS + 1)
+            (floor((FFT_SIZE + 1) * melToHz(mel) / 16000.0).toInt()).coerceIn(1, FFT_SIZE / 2)
+        }
         var start = 0
         while (start + FRAME <= samples.size) {
             var energy = 0.0
@@ -27,19 +35,33 @@ object PersonalCommandEngine {
                 val v = samples[start + i].toDouble()
                 energy += v * v
             }
-            if (energy / FRAME > 0.000012) {
+            if (energy / FRAME > 0.000008) {
                 real.fill(0.0); imag.fill(0.0)
-                for (i in 0 until FRAME) real[i] = samples[start + i] * window[i]
+                var previous = if (start > 0) samples[start - 1].toDouble() else 0.0
+                for (i in 0 until FRAME) {
+                    val current = samples[start + i].toDouble()
+                    val emphasized = current - 0.97 * previous
+                    previous = current
+                    real[i] = emphasized * window[i]
+                }
                 fft(real, imag)
-                val spectrum = DoubleArray(FFT_SIZE / 2 + 1)
                 for (k in spectrum.indices) spectrum[k] = real[k] * real[k] + imag[k] * imag[k]
-                val bands = DoubleArray(BANDS)
+                bands.fill(0.0)
                 for (b in 0 until BANDS) {
-                    val lo = 1 + b * (spectrum.size - 2) / BANDS
-                    val hi = (1 + (b + 1) * (spectrum.size - 2) / BANDS).coerceAtLeast(lo + 1)
+                    val left = points[b]
+                    val center = points[b + 1]
+                    val right = points[b + 2]
+                    if (center <= left || right <= center) continue
                     var sum = 0.0
-                    for (k in lo until hi.coerceAtMost(spectrum.size)) sum += spectrum[k]
-                    bands[b] = ln(sum / (hi - lo).coerceAtLeast(1) + 1e-10)
+                    for (k in left until center) {
+                        val weight = (k - left).toDouble() / (center - left)
+                        sum += spectrum[k] * weight
+                    }
+                    for (k in center until right) {
+                        val weight = (right - k).toDouble() / (right - center)
+                        sum += spectrum[k] * weight
+                    }
+                    bands[b] = ln(sum + 1e-10)
                 }
                 val cep = FloatArray(COEFFS)
                 for (c in 1..COEFFS) {
@@ -55,6 +77,9 @@ object PersonalCommandEngine {
         }
         return result
     }
+
+    private fun hzToMel(hz: Double): Double = 2595.0 * ln(1.0 + hz / 700.0)
+    private fun melToHz(mel: Double): Double = 700.0 * (exp(mel / 2595.0) - 1.0)
 
     private fun fft(real: DoubleArray, imag: DoubleArray) {
         val n = real.size
@@ -152,10 +177,11 @@ object PersonalCommandEngine {
         val best = ranked[0]
         // При нескольких командах требуем не только хорошее совпадение,
         // но и заметный отрыв от второго результата. Иначе не выполняем ничего.
-        if (best.value > 0.64) return null
+        // Reject weak and ambiguous acoustic matches; never guess between two commands.
+        if (best.value > 0.48) return null
         if (ranked.size > 1) {
             val second = ranked[1]
-            if (best.value > 0.60 || second.value - best.value < 0.05) return null
+            if (best.value > 0.44 || second.value - best.value < 0.045) return null
         }
         return best.key
     }
