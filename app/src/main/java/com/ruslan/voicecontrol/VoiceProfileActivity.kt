@@ -7,6 +7,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -155,6 +157,8 @@ class VoiceProfileActivity : AppCompatActivity() {
         thread(name = "voice-enrollment") {
             var extractor: SpeakerEmbeddingExtractor? = null
             var audio: AudioRecord? = null
+            var aec: AcousticEchoCanceler? = null
+            var ns: NoiseSuppressor? = null
             try {
                 val model = File(filesDir, MODEL_FILE)
                 if (!model.exists() || model.length() < 1_000_000L) {
@@ -166,6 +170,8 @@ class VoiceProfileActivity : AppCompatActivity() {
                 audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer * 2, RATE * 2))
                 if (audio.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("Не удалось открыть микрофон.")
+                try { if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(audio.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
+                try { if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(audio.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
                 val pcm = ShortArray(RATE * RECORD_SECONDS)
                 audio.startRecording()
                 recording = true
@@ -189,15 +195,17 @@ class VoiceProfileActivity : AppCompatActivity() {
                 audio = null
                 if (offset < pcm.size) throw IllegalStateException("Запись остановлена раньше времени.")
                 val samples = FloatArray(pcm.size) { pcm[it] / 32768.0f }
-                val rms = sqrt(samples.map { it * it }.average()).toFloat()
-                if (rms < 0.008f) throw IllegalStateException("Почти не слышно голос. Поднеси телефон ближе и повтори.")
-                runOnUiThread { timer.text = "10 секунд — готово"; status.text = "Запись завершена. Создаю голосовой шаблон…" }
+                val speech = trimProfileSilence(samples)
+                if (speech.size < RATE * 2) throw IllegalStateException("В записи найдено меньше двух секунд отчётливой речи. Повтори 10-секундную запись, говоря почти непрерывно.")
+                val rms = sqrt(speech.sumOf { it.toDouble() * it } / speech.size).toFloat()
+                if (rms < 0.006f) throw IllegalStateException("Голос слишком тихий. Повтори запись ближе к микрофону.")
+                runOnUiThread { timer.text = "10 секунд — готово"; status.text = "Выделено речи: ${speech.size / RATE} сек. Создаю профиль только по речи, без длинных пауз…" }
                 extractor = SpeakerEmbeddingExtractor(config = SpeakerEmbeddingExtractorConfig(
                     model = model.absolutePath, numThreads = 2, debug = false, provider = "cpu"
                 ))
                 val stream = extractor.createStream()
                 val embedding = try {
-                    stream.acceptWaveform(samples, sampleRate = RATE)
+                    stream.acceptWaveform(speech, sampleRate = RATE)
                     stream.inputFinished()
                     if (!extractor.isReady(stream)) throw IllegalStateException("Модель не смогла обработать запись. Попробуй говорить непрерывнее.")
                     extractor.compute(stream)
@@ -223,6 +231,7 @@ class VoiceProfileActivity : AppCompatActivity() {
                 try { audio?.stop() } catch (_: Exception) {}
                 try { audio?.release() } catch (_: Exception) {}
                 try { extractor?.release() } catch (_: Exception) {}
+                try { aec?.release() } catch (_: Exception) {}; try { ns?.release() } catch (_: Exception) {}
                 runOnUiThread { recordButton.isEnabled = true }
             }
         }
@@ -271,6 +280,35 @@ class VoiceProfileActivity : AppCompatActivity() {
                 Toast.makeText(this, "Голосовой пароль сохранён. Перезапусти голосовое управление.", Toast.LENGTH_LONG).show()
                 saveButton.visibility = View.GONE
             }.show()
+    }
+ 
+    // Trim only leading/trailing silence; keep natural pauses inside the spoken sample.
+    private fun trimProfileSilence(samples: FloatArray): FloatArray {
+        val frameSize = RATE / 50 // 20 ms
+        val rmsValues = ArrayList<Double>()
+        var peak = 0.0
+        var offset = 0
+        while (offset + frameSize <= samples.size) {
+            var sum = 0.0
+            for (i in offset until offset + frameSize) {
+                val v = samples[i].toDouble()
+                sum += v * v
+            }
+            val rms = sqrt(sum / frameSize)
+            rmsValues.add(rms)
+            if (rms > peak) peak = rms
+            offset += frameSize
+        }
+        if (peak < 0.006) return FloatArray(0)
+        val threshold = maxOf(0.004, peak * 0.12)
+        val active = rmsValues.indices.filter { rmsValues[it] >= threshold }
+        if (active.isEmpty()) return FloatArray(0)
+        val activeDuration = active.size * frameSize
+        if (activeDuration < RATE * 2) return FloatArray(0)
+        val margin = RATE / 4
+        val from = (active.first() * frameSize - margin).coerceAtLeast(0)
+        val to = (active.last() * frameSize + frameSize + margin).coerceAtMost(samples.size)
+        return samples.copyOfRange(from, to)
     }
 
     private fun downloadModel(destination: File) {
