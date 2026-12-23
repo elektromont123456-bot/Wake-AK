@@ -77,6 +77,11 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         root.addView(status)
         completeButton = Button(this).apply {
             setOnClickListener {
+                val count = try { JSONArray(prefs.getString("personal_voice_commands", "[]")).length() } catch (_: Exception) { 0 }
+                if (count == 0) {
+                    status.text = "Сначала запиши хотя бы одну команду."
+                    return@setOnClickListener
+                }
                 prefs.edit().putBoolean("voice_batch_complete", true).apply()
                 refreshState()
             }
@@ -221,8 +226,9 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         dictateButton.isEnabled = !locked
         recordButton.isEnabled = !locked
         phrase.isEnabled = !locked
-        completeButton.text = if (locked) "Комплект завершён ✓" else "Комплект"
-        if (locked) status.text = "Комплект закрыт. Новые команды не записываются. Нажми «Добавить», чтобы открыть следующий."
+        val count = try { JSONArray(prefs.getString("personal_voice_commands", "[]")).length() } catch (_: Exception) { 0 }
+        completeButton.text = if (locked) "Комплект завершён ✓" else "Комплект — завершить набор ($count)"
+        status.text = if (locked) "Комплект закрыт. Новые команды не записываются. Нажми «Добавить», чтобы открыть следующий." else "Можно записывать команды. После каждой записи она появится в списке."
     }
 
     private fun refresh() {
