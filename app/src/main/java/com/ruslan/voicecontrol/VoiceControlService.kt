@@ -138,7 +138,7 @@ class VoiceControlService : Service() {
                 var sum = 0.0
                 for (i in 0 until n) { val v = pcm[i] / 32768.0; sum += v * v }
                 val rms = sqrt(sum / n)
-                val threshold = max(0.008, noiseFloor * 2.7)
+                val threshold = max(0.0045, noiseFloor * 2.2)
                 val frame = FloatArray(n) { pcm[it] / 32768.0f }
                 if (!speech) {
                     if (rms > threshold) {
