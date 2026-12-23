@@ -178,17 +178,17 @@ object PersonalCommandEngine {
         // При нескольких командах требуем не только хорошее совпадение,
         // но и заметный отрыв от второго результата. Иначе не выполняем ничего.
         // Reject weak and ambiguous acoustic matches; never guess between two commands.
-        if (best.value > 0.48) return null
+        if (best.value > 0.42) return null
         if (ranked.size > 1) {
             val second = ranked[1]
-            if (best.value > 0.44 || second.value - best.value < 0.045) return null
+            if (best.value > 0.38 || second.value - best.value < 0.05) return null
         }
         return best.key
     }
 
     private fun dtw(a: List<FloatArray>, b: List<FloatArray>): Double {
         val n = a.size; val m = b.size
-        if (n == 0 || m == 0 || abs(n - m) > max(n, m) * 0.65) return Double.MAX_VALUE
+        if (n == 0 || m == 0 || abs(n - m) > max(n, m) * 0.35) return Double.MAX_VALUE
         var prev = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
         var cur = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
         var prevLen = IntArray(m + 1)
