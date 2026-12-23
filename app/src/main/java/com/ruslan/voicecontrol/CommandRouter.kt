@@ -22,12 +22,46 @@ class CommandRouter(private val context: Context) {
     fun execute(rawCommand: String): String {
         val cmd = normalizeSpeechCommand(rawCommand)
 
-        // Строгий режим: выполняются только команды, которые пользователь
-        // явно записал в обучение. Никаких автоматических догадок и fallback-команд.
+        // Сначала выполняем только действия, которые пользователь сохранил в обучении.
         runLearnedAppCommand(cmd)?.let { return it }
         runLearnedCommand(cmd)?.let { return it }
 
-        return "Команда «$rawCommand» не записана. Добавь её в обучение, чтобы Wake-AK мог её выполнить."
+        // Встроенные функции тоже доступны только как точные фразы,
+        // прошедшие распознавание по сохранённым голосовым образцам.
+        return when {
+            isCallCommand(cmd) -> if (enabled("feature_call")) handleCall(cmd) else "Функция звонков выключена в настройках."
+            cmd in setOf("ютуб", "youtube", "открой ютуб", "запусти ютуб", "открой youtube", "запусти youtube") ->
+                if (enabled("feature_apps", true) && isPackageEnabled("com.google.android.youtube")) startYouTube()
+                else "YouTube выключен в настройках приложений."
+            cmd.startsWith("найди на ютубе ") || cmd.startsWith("найди видео на ютубе ") ||
+                cmd.startsWith("поиск на ютубе ") -> handleYouTubeControl(cmd)
+            cmd in setOf("следующее видео", "следующий ролик", "другое видео", "стоп видео",
+                "останови видео", "пауза видео", "воспроизведи видео", "продолжи видео",
+                "закрой ютуб", "сверни ютуб") -> handleYouTubeControl(cmd)
+            cmd in setOf("следующий трек", "следующая песня", "предыдущий трек", "предыдущая песня",
+                "пауза", "продолжи музыку", "воспроизведи музыку", "останови музыку", "стоп музыка") ->
+                handleMediaControl(cmd)
+            cmd in setOf("громче", "прибавь громкость", "увеличь звук", "звук плюс") ->
+                if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_RAISE, "Громкость увеличена") else "Управление громкостью выключено."
+            cmd in setOf("тише", "убавь громкость", "уменьши звук", "звук минус") ->
+                if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_LOWER, "Громкость уменьшена") else "Управление громкостью выключено."
+            cmd in setOf("без звука", "выключи звук", "звук выключи") ->
+                if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_MUTE, "Звук выключен") else "Управление громкостью выключено."
+            cmd in setOf("включи звук", "звук включи") ->
+                if (enabled("feature_volume", true)) adjustVolume(AudioManager.ADJUST_UNMUTE, "Звук включён") else "Управление громкостью выключено."
+            Regex("^громкость \\d{1,3} процентов?$").matches(cmd) -> {
+                val percent = Regex("\\d{1,3}").find(cmd)?.value?.toIntOrNull() ?: return "Не удалось определить громкость."
+                if (enabled("feature_volume", true)) setMusicVolume(percent) else "Управление громкостью выключено."
+            }
+            cmd in setOf("открой камеру", "запусти камеру", "фотоаппарат", "сделай фото", "сфотографируй") ->
+                if (enabled("feature_camera", true)) openCamera("Открываю камеру") else "Камера выключена в настройках."
+            cmd in setOf("телефон", "открой телефон", "запусти телефон") -> openDialer()
+            cmd.startsWith("найди в гугле ") || cmd.startsWith("поиск в гугле ") ->
+                if (enabled("feature_search", true)) handleGoogleSearch(cmd) else "Поиск выключен в настройках."
+            cmd.startsWith("будильник ") || cmd == "будильник" ->
+                if (enabled("feature_alarm", true)) handleAlarm(cmd) else "Будильник выключен в настройках."
+            else -> "Команда «$rawCommand» не имеет назначенного действия. Добавь её в обучение."
+        }
     }
 
 
