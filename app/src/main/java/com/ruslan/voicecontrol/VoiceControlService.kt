@@ -196,16 +196,6 @@ class VoiceControlService : Service() {
     private fun processUtterance(samples: FloatArray) {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
         publish("Речь принята. Проверяю голос владельца…")
-        if (prefs.getBoolean("speaker_verification_enabled", false)) {
-            val profile = speakerProfile ?: run { publish("Профиль владельца не загружен."); return }
-            val verifier = speakerExtractor ?: run { publish("Проверка владельца недоступна."); return }
-            val stream = verifier.createStream()
-            val accepted = try {
-                stream.acceptWaveform(samples, sampleRate = RATE); stream.inputFinished()
-                verifier.isReady(stream) && cosine(verifier.compute(stream), profile) >= 0.52f
-            } catch (_: Exception) { false } finally { stream.release() }
-            if (!accepted) { publish("Голос не совпал с профилем владельца. Команда отклонена."); return }
-        }
         val profile = speakerProfile ?: run { publish("Профиль владельца не загружен. Команда отклонена."); return }
         val verifier = speakerExtractor ?: run { publish("Проверка владельца недоступна. Команда отклонена."); return }
         val stream = verifier.createStream()
