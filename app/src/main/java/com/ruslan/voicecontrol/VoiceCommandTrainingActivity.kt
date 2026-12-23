@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
 class VoiceCommandTrainingActivity : AppCompatActivity() {
+    companion object { const val EXTRA_PHRASE = "initial_command_phrase" }
     private val prefs by lazy { getSharedPreferences("voice_settings", MODE_PRIVATE) }
     private lateinit var phrase: EditText
     private lateinit var status: TextView
@@ -80,6 +81,10 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         scroll.addView(list); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(Button(this).apply { text = "Готово"; setOnClickListener { finish() } })
         setContentView(root)
+        intent.getStringExtra(EXTRA_PHRASE)?.takeIf { it.isNotBlank() }?.let {
+            phrase.setText(it)
+            phrase.setSelection(phrase.text.length)
+        }
         if (VoiceControlService.active) {
             restartListener = true
             stopService(android.content.Intent(this, VoiceControlService::class.java))
