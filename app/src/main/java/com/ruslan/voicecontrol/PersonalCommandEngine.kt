@@ -159,6 +159,8 @@ object PersonalCommandEngine {
         }
     }
 
+    fun invalidateCache() { synchronized(this) { cachedJson = null; cachedTemplates = emptyList() } }
+
     fun bestMatch(input: List<FloatArray>, commandsJson: String): String? {
         if (input.size < 5) return null
 
