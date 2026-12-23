@@ -54,7 +54,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 20)
         }
         val helpView = TextView(this).apply {
-            text = "Голосовой пароль не нужен. Например: «открой YouTube», затем «ищи музыку»; «позвонить Коля» (сначала включи звонки и разреши доступ к контактам в настройках); «открой Telegram», «сделай громче». Для записи кнопок сайтов и MP3-плееров открой настройки → обучение кнопок."
+            text = "Сначала обязательно запиши 10-секундный голосовой профиль владельца в настройках. Без совпадения голоса команды не выполняются. Выполняются только целиком записанные команды — например «громкость 50 процентов». Для приложений выбери установленное приложение, введи точную фразу и отдельно запиши её своим голосом."
             textSize = 16f
             setPadding(0, 0, 0, 24)
         }
@@ -92,6 +92,11 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
 
         startBtn.setOnClickListener {
+            if (getSharedPreferences("voice_settings", MODE_PRIVATE).getString("speaker_embedding", null).isNullOrBlank()) {
+                statusView.text = "Сначала запиши голосовой профиль владельца. Без него управление не запустится."
+                startActivity(Intent(this, VoiceProfileActivity::class.java))
+                return@setOnClickListener
+            }
             if (!hasMicPermission()) {
                 startRequestedAfterPermission = true
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -100,7 +105,7 @@ class MainActivity : AppCompatActivity() {
             val serviceIntent = Intent(this, VoiceControlService::class.java)
             ContextCompat.startForegroundService(this, serviceIntent)
             getSharedPreferences("voice_settings", MODE_PRIVATE).edit().putBoolean("voice_service_running", true).apply()
-            statusView.text = "Запускаю микрофон. Голосовой пароль не требуется — произносите команду."
+            statusView.text = "Запускаю микрофон. Сначала проверяется голос владельца, затем вся фраза сравнивается с сохранёнными командами."
         }
 
         stopBtn.setOnClickListener {
