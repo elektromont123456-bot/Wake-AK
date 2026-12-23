@@ -206,7 +206,15 @@ class VoiceControlService : Service() {
             } catch (_: Exception) { false } finally { stream.release() }
             if (!accepted) { publish("Голос не совпал с профилем владельца. Команда отклонена."); return }
         }
-        publish("Голос подтверждён. Распознаю записанную команду…")
+        val profile = speakerProfile ?: run { publish("Профиль владельца не загружен. Команда отклонена."); return }
+        val verifier = speakerExtractor ?: run { publish("Проверка владельца недоступна. Команда отклонена."); return }
+        val stream = verifier.createStream()
+        val accepted = try {
+            stream.acceptWaveform(samples, sampleRate = RATE); stream.inputFinished()
+            verifier.isReady(stream) && cosine(verifier.compute(stream), profile) >= 0.52f
+        } catch (_: Exception) { false } finally { stream.release() }
+        if (!accepted) { publish("Голос не совпал с профилем владельца. Команда отклонена."); return }
+        publish("Голос владельца подтверждён. Сравниваю всю фразу с сохранёнными командами…")
         val features = PersonalCommandEngine.extract(samples)
         val phrase = PersonalCommandEngine.bestMatch(features,
             prefs.getString("personal_voice_commands", "[]") ?: "[]")
@@ -228,15 +236,9 @@ class VoiceControlService : Service() {
 
     private fun initSpeakerVerification() {
         val prefs = getSharedPreferences("voice_settings", MODE_PRIVATE)
-        // Speaker verification is optional: voice commands must still start without a voice password.
-        if (!prefs.getBoolean("speaker_verification_enabled", false)) {
-            speakerExtractor = null
-            speakerProfile = null
-            publish("Проверка голосового профиля выключена. Слушаю команды.")
-            return
-        }
+        // Owner verification is mandatory. Never start command execution without a saved owner profile.
         val raw = prefs.getString("speaker_embedding", null)
-            ?: throw IllegalStateException("Сначала запиши голосовой профиль владельца.")
+            ?: throw IllegalStateException("Сначала запиши 10-секундный голосовой профиль владельца в настройках.")
         val json = JSONArray(raw)
         if (json.length() < 32) throw IllegalStateException("Голосовой профиль повреждён. Запиши его заново.")
         val profile = FloatArray(json.length()) { json.getDouble(it).toFloat() }
@@ -252,7 +254,7 @@ class VoiceControlService : Service() {
             throw IllegalStateException("Профиль голоса не совпадает с моделью. Запиши его заново.")
         }
         speakerExtractor = extractor; speakerProfile = profile
-        publish("Проверка голоса владельца готова.")
+        publish("Проверка голоса владельца готова. Все команды будут проверяться по полному образцу.")
     }
 
     private fun cosine(a: FloatArray, b: FloatArray): Float {
