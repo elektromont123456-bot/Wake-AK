@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Bundle
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
@@ -91,6 +93,8 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
         status.text = "Подготавливаю микрофон…"
         thread(name = "command-enrollment") {
             var audio: AudioRecord? = null
+            var aec: AcousticEchoCanceler? = null
+            var ns: NoiseSuppressor? = null
             try {
                 Thread.sleep(500)
                 val rate = 16000
@@ -99,6 +103,9 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
                 audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, rate))
                 if (audio.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("Не удалось открыть микрофон.")
+                // Используем те же улучшения микрофона, что и при постоянном распознавании.
+                try { if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(audio.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
+                try { if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(audio.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
                 val pcm = ShortArray(rate * 3)
                 audio.startRecording(); recording = true
                 var offset = 0
@@ -122,6 +129,7 @@ class VoiceCommandTrainingActivity : AppCompatActivity() {
                 runOnUiThread { status.text = "Не удалось записать: ${e.message}" }
             } finally {
                 recording = false
+                try { aec?.release() } catch (_: Exception) {}; try { ns?.release() } catch (_: Exception) {}
                 try { audio?.stop() } catch (_: Exception) {}; try { audio?.release() } catch (_: Exception) {}
                 runOnUiThread { record.isEnabled = true }
             }
