@@ -23,6 +23,7 @@ class AppVoiceLearningActivity : AppCompatActivity() {
     private lateinit var selectedView: TextView
     private lateinit var phraseInput: EditText
     private lateinit var savedView: TextView
+    private lateinit var recordOwnVoiceButton: Button
 
     private val speechLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -68,8 +69,20 @@ class AppVoiceLearningActivity : AppCompatActivity() {
             setOnClickListener { startSpeechRecognition() }
         }
         val saveButton = Button(this).apply {
-            text = "Сохранить команду"
+            text = "Сохранить команду для приложения"
             setOnClickListener { saveCommand() }
+        }
+        recordOwnVoiceButton = Button(this).apply {
+            text = "Записать эту команду своим голосом"
+            setOnClickListener {
+                val phrase = normalizePhrase(phraseInput.text.toString())
+                if (phrase.isBlank()) {
+                    Toast.makeText(this@AppVoiceLearningActivity, "Сначала введи или распознай текст команды.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                startActivity(Intent(this@AppVoiceLearningActivity, VoiceCommandTrainingActivity::class.java)
+                    .putExtra(VoiceCommandTrainingActivity.EXTRA_PHRASE, phrase))
+            }
         }
         savedView = TextView(this).apply {
             textSize = 15f
@@ -89,6 +102,7 @@ class AppVoiceLearningActivity : AppCompatActivity() {
             addView(phraseInput)
             addView(recordButton)
             addView(saveButton)
+            addView(recordOwnVoiceButton)
             addView(savedView)
             addView(backButton)
         }
@@ -180,7 +194,6 @@ class AppVoiceLearningActivity : AppCompatActivity() {
             put("label", label)
         })
         prefs.edit().putString("learned_app_commands", updated.toString()).apply()
-        phraseInput.text.clear()
         refreshSavedCommands()
         Toast.makeText(this, "Команда сохранена для приложения «$label».", Toast.LENGTH_LONG).show()
     }
